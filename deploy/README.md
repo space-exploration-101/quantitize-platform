@@ -43,6 +43,15 @@ docker compose -f deploy/docker-compose.web.yml build
 可按 [`.env.example`](.env.example) 设置 Compose 变量，生产 `.env` 不进 Git。
 如使用 `deploy/.env`，调用 Compose 时显式传 `--env-file deploy/.env`。模板的 GPU UUID 是占位符。
 
+在 5090 等新宿主机上，将 `TASK_SCRATCH_HOST_PATH` 设为已创建的 SSD 绝对路径，
+默认要求该盘有 150 GiB 空闲。首次运行 Pose21 可设 `PT_EVAL_BATCH_SIZE=1`，
+再按实际显存峰值调整。使用归档镜像时，校验并导入两份 TAR 后执行：
+
+```bash
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml config --quiet
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d --no-build --pull never
+```
+
 KPTS 的 `PT_EVAL_DEVICE` 和 `KPTS_ORT_PROVIDER` 是进程环境变量，不是该 Compose 的插值变量。
 隔离 CPU 测试可分别设为 `cpu` 和 `CPUExecutionProvider`。镜像身份由运行环境提供
 `KPTS_RUNTIME_IMAGE_ID`，或在部署时生成与当前容器匹配的本地身份文件，勿复制旧容器的文件。

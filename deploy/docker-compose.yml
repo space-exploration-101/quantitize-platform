@@ -35,7 +35,7 @@ services:
     volumes:
       - ../data/output_data:/home/rs/wrs/onnxviewe/quantitize-platform/data/output_data
       - ../data/shared_data:/home/rs/wrs/onnxviewe/quantitize-platform/data/shared_data
-      - /data1/ywang/quantitize-scratch:/scratch/quantitize
+      - "${TASK_SCRATCH_HOST_PATH:-/data1/ywang/quantitize-scratch}:/scratch/quantitize"
       # 代码热更新：宿主机 pipeline / API 覆盖镜像内副本
       - ../apps/api:/home/rs/wrs/onnxviewe/quantitize-platform/apps/api
       - ../pipeline:/home/rs/wrs/onnxviewe/quantitize-platform/pipeline
