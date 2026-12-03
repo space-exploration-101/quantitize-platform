@@ -66,6 +66,10 @@ def step_quantize(cfg: JobConfig, manifest: dict) -> None:
     if r.returncode != 0:
         set_step_status(manifest, "quantize", "failed", message=r.stderr[-2000:] if r.stderr else "")
         raise RuntimeError(f"quantize 失败: exit {r.returncode}")
+    if cfg.evaluation_contract is not None:
+        from kpts_pt_eval import sha256, write_json
+        write_json(cfg.results_dir/"model_artifacts.json",{"source_pt_sha256":sha256(cfg.model_pt),
+                   "fp16":sha256(cfg.fp16_onnx()),"quantized":sha256(cfg.quantized_onnx())})
     set_step_status(manifest, "quantize", "completed", extra={"output_onnx": str(cfg.output_onnx())})
 
 
@@ -73,6 +77,12 @@ def step_onnx_eval(cfg: JobConfig, manifest: dict, *, input_mode: str = "direct"
     step_key = "onnx_eval" if input_mode == "direct" else "fpga_input_roundtrip_eval"
     set_step_status(manifest, step_key, "running")
     script = platform_script(PlatformScripts.ONNX_EVAL)
+    if cfg.evaluation_contract is not None and input_mode == "direct":
+        baseline=cfg.results_dir/"onnx_fp16_eval"
+        if not baseline.exists():
+            b=run_script(script,["--job-dir",str(cfg.job_root),"--model",str(cfg.fp16_onnx()),"--model-role","fp16"],log_path=_log(cfg,"onnx_fp16_eval"))
+            if b.returncode!=0:
+                raise RuntimeError(f"FP16 baseline evaluation failed: exit {b.returncode}")
     args = [
         "--job-dir",
         str(cfg.job_root),
@@ -196,6 +206,22 @@ def run_full_pipeline(cfg: JobConfig) -> None:
     ]
 
     try:
+        if cfg.evaluation_contract is not None:
+            from kpts_contract import require_full_scope
+            from kpts_metrics import canonical_sha256
+            import json
+            try:
+                require_full_scope(cfg)
+            except ValueError as error:
+                raise RuntimeError(str(error)) from error
+            for stage in ["pt_eval","onnx_fp16_eval","onnx_eval","fpga_input_roundtrip_eval"]:
+                path=cfg.results_dir/stage/"summary.json"
+                if path.exists():
+                    summary=json.loads(path.read_text())
+                    if summary.get("evaluation_profile")!="kpts_pixel_v1" or canonical_sha256(summary["evaluation_contract"])!=canonical_sha256(cfg.evaluation_contract):
+                        raise RuntimeError("Cannot resume results with a different evaluation contract: "+stage)
+                elif _step_completed(manifest,stage):
+                    raise RuntimeError("Completed KPTS stage has no summary: "+stage)
         for name, fn in ordered:
             if _step_completed(manifest, name):
                 print(f"skip {name} (already completed)")

@@ -8,15 +8,10 @@
 
 ## API 环境包
 
-当前生产 API 镜像基于 **`ywang/yolo-gray1-quant:ultralytics-8.3.98-v6`**（1 通道 gray1，Ultralytics 8.3.98）。不再解压仓库外的 `yolov8_env.tar.gz`（那是 8.4.6 / 3 通道旧环境）。
-
-构建：
-
-```bash
-cd /data3/ywang/quantitize-platform
-docker tag quantitize-platform-api:latest quantitize-platform-api:pre-gray1-20260910
-docker build -f deploy/Dockerfile.api -t quantitize-platform-api:latest .
-```
+API Dockerfile 使用 **`ywang/yolo-gray1-quant:ultralytics-8.3.98-v6`**（1 通道 Gray1）。
+先查[运行身份与归档](../docs/evidence/runtime/2026-12-03-h200-source-sync.md)。如果此基础标签缺失，
+不能直接从 Dockerfile 重建当前 API 镜像。恢复使用匹配的归档镜像和宿主挂载，不以重新构建代替。
+若已取得并核验基础镜像及依赖，仅在独立构建环境尝试，不覆盖生产镜像。
 
 旧 21GB conda 打包方式（`yolov8_env.tar.gz` + extra build-context）仅作历史参考，见仓库内 `deploy/Dockerfile.api` 更早版本 / 镜像标签 `pre-gray1-20260910`。
 
@@ -44,6 +39,13 @@ docker compose -f deploy/docker-compose.web.yml build
 ```
 
 ## 启动服务（Web + API）
+
+可按 [`.env.example`](.env.example) 设置 Compose 变量，生产 `.env` 不进 Git。
+如使用 `deploy/.env`，调用 Compose 时显式传 `--env-file deploy/.env`。模板的 GPU UUID 是占位符。
+
+KPTS 的 `PT_EVAL_DEVICE` 和 `KPTS_ORT_PROVIDER` 是进程环境变量，不是该 Compose 的插值变量。
+隔离 CPU 测试可分别设为 `cpu` 和 `CPUExecutionProvider`。镜像身份由运行环境提供
+`KPTS_RUNTIME_IMAGE_ID`，或在部署时生成与当前容器匹配的本地身份文件，勿复制旧容器的文件。
 
 正式入口是 `deploy/docker-compose.yml`。API 用已构建的 `quantitize-platform-api:latest`（`--build` 只重建 Web，不会再解压 8.7G 环境包）。Web 通过 Compose 服务名 `http://quantitize-api:8000` 访问 API。
 

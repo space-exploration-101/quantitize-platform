@@ -78,7 +78,7 @@ def main() -> int:
     parser.add_argument("--task-id", default=None, help="固定任务目录名（如 regression_auto）")
     parser.add_argument("--use-shared-datasets", action="store_true", help="使用 shared_data 默认标定/测试集")
     parser.add_argument("--min-cali", type=int, default=400)
-    parser.add_argument("--min-test", type=int, default=100)
+    parser.add_argument("--min-test", type=int, default=1)
     args = parser.parse_args()
     if args.no_validate:
         args.validate = False

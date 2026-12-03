@@ -49,6 +49,19 @@ def yolo_txt_to_boxes(txt_path: Path, img_w: int, img_h: int, *, label_wh_ref: i
 
 
 def build_labels_json(cfg: JobConfig, imgsz: int) -> list:
+    if cfg.evaluation_contract is not None:
+        from kpts_contract import verify_inputs
+        from kpts_metrics import canonical_sha256
+        images,gt=verify_inputs(cfg)
+        entries=[]
+        for image in images:
+            boxes=[];points=[]
+            for obj in gt[image.name]:
+                x1,y1,x2,y2,cls=obj["bbox"]
+                boxes.append({"class_id":cls,"x_center_1280":(x1+x2)/2,"y_center_1280":(y1+y2)/2,"width_1280":x2-x1,"height_1280":y2-y1})
+                points.append([{"name":f"K{i+1}","x_1280":x,"y_1280":y,"vis":v} for i,(x,y,v) in enumerate(obj["keypoints"])])
+            entries.append({"image_name":image.name,"boxes":boxes,"keypoints":points,"evaluation_contract":cfg.evaluation_contract,"evaluation_contract_sha256":canonical_sha256(cfg.evaluation_contract)})
+        return entries
     label_wh_ref = cfg.test_label_wh_ref()
     entries = []
     for img_path in sorted(cfg.test_images_dir.iterdir()):

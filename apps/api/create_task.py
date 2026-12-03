@@ -21,7 +21,8 @@ from input_manifest import write_input_manifest  # noqa: E402
 from job_config import JobConfig  # noqa: E402
 from manifest import load_manifest, save_manifest  # noqa: E402
 from preprocess import InputPreprocessMode, normalize_preprocess_mode  # noqa: E402
-from shared_datasets import apply_test_dataset_nc, attach_datasets_to_job  # noqa: E402
+from shared_datasets import apply_test_dataset_nc, attach_datasets_to_job, load_registry  # noqa: E402
+from kpts_contract import freeze_evaluation  # noqa: E402
 from validate_input import save_report, validate_job_input  # noqa: E402
 
 MAX_ZIP_BYTES = 5 * 1024 * 1024 * 1024
@@ -157,6 +158,7 @@ def create_from_zip(
                 raise _http_400("job_config.json 必须是对象")
             data.pop("job_root", None)
             data.pop("detect_head_exclude_mode", None)
+            data["evaluation_contract"] = None
             data["job_id"] = cfg.job_id
             data["display_name"] = name
             if onnx_name.strip():
@@ -168,6 +170,12 @@ def create_from_zip(
             cfg = JobConfig.from_job_dir(cfg.job_root)
         else:
             cfg.preprocess_mode = mode
+        meta_path=src_root/"evaluation_metadata.json"
+        if not meta_path.is_file():
+            raise _http_400("新上传包必须包含 evaluation_metadata.json，明确评价版本与标签格式")
+        metadata=json.loads(meta_path.read_text(encoding="utf-8-sig"))
+        if "nc" in metadata:cfg.nc=int(metadata["nc"])
+        freeze_evaluation(cfg,metadata)
         cfg.save()
         _init_manifest(cfg)
         report = validate_job_input(
@@ -189,6 +197,9 @@ def create_from_zip(
     except zipfile.BadZipFile as e:
         _cleanup_job(cfg)
         raise _http_400(f"zip 损坏: {e}") from e
+    except (ValueError, KeyError) as e:
+        _cleanup_job(cfg)
+        raise _http_400(str(e)) from e
     except OSError as e:
         _cleanup_job(cfg)
         raise _http_400(f"解压失败: {e}") from e
@@ -258,6 +269,7 @@ def create_from_shared(
             test_dataset_id=test_id,
         )
         apply_test_dataset_nc(cfg)
+        freeze_evaluation(cfg,load_registry().get("test",{}).get(test_id))
         cfg.save()
         _init_manifest(cfg)
         report = validate_job_input(
@@ -273,7 +285,7 @@ def create_from_shared(
         errors = [asdict(e) for e in report.errors]
         payload = _task_payload(cfg, validation_ok=report.ok, errors=errors or None)
         return (201 if report.ok else 400), payload
-    except KeyError as e:
+    except (KeyError, ValueError) as e:
         _cleanup_job(cfg)
         raise _http_400(str(e)) from e
     except HTTPException:

@@ -1,6 +1,6 @@
 {
   "schema": "quantitize-platform-status/v1",
-  "updated_at": "2026-09-03T02:15:21+08:00",
+  "updated_at": "2026-12-03T15:44:03+08:00",
   "source_commit": "c6f83e2c0f00c287c4eb25ed1f06aea4441c9556",
   "production": {
     "verified_at": "2026-09-03T02:15:21+08:00",
@@ -31,11 +31,13 @@
   },
   "runtime": {
     "verified_at": "2026-09-03T02:15:21+08:00",
-    "api_image_id": "sha256:39131c33957dfe1d924047bc7de3236e57f1c33f31e0291886d6c14d746d0ef6",
-    "web_image_id": "sha256:af4e5f40d7f9948b516d4584b935a190210b208e3f7809080034801ac46534a3",
+    "api_image_id": "sha256:f633b01c2f85d1fd39bf01e9b9f556056d03c805529781c8879e3172412e8ed2",
+    "web_image_id": "sha256:7aef48747d3fc4270f85133382ffbcf83ea0c53e831f06978ac777b48743d9e9",
     "calibration_provider_default": "cuda",
     "calibration_provider_fallback": "cpu",
-    "scratch_root": "/data1/ywang/quantitize-scratch"
+    "scratch_root": "/data1/ywang/quantitize-scratch",
+    "image_identity_verified_at": "2026-12-03T15:44:03+08:00",
+    "image_identity_evidence": "../evidence/runtime/2026-12-03-h200-source-sync.md"
   },
   "performance": {
     "verified_at": "2026-09-03",

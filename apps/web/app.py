@@ -32,6 +32,7 @@ PREPROCESS_MODES = [
 
 app = FastAPI(title="Quantitize Web UI")
 templates = Jinja2Templates(directory=str(WEB_DIR / "templates"))
+templates.env.globals["metric_help"] = json.loads((WEB_DIR / "metric_help.json").read_text(encoding="utf-8"))
 app.mount("/static", StaticFiles(directory=str(WEB_DIR / "static")), name="static")
 
 
@@ -60,6 +61,7 @@ def _as_dataset_objs(items: list) -> list:
                     id=d.get("id", ""),
                     display_name=d.get("display_name") or d.get("name") or d.get("id", ""),
                     image_count=d.get("image_count", 0),
+                    evaluation_profile=d.get("evaluation_profile", ""),
                 )
             )
         else:
@@ -466,6 +468,11 @@ async def metrics_page(request: Request, task_id: str):
         job_id=data.get("task_id", task_id),
         display_name=data.get("display_name", task_id),
     )
+    stages=data.get("stages") or [
+        {"name":name,"label":label,"summary":summary,"cases":[],"diagnostics":None}
+        for name,label,summary in [("pt_eval","A · PT FP32",data.get("pt")),("onnx_fp16_eval","B · FP16 ONNX",None),
+                                   ("onnx_eval","C · 量化 ONNX",data.get("onnx")),
+                                   (data.get("fpga_eval_name") or "fpga_eval","D · 软件输入回环",data.get("fpga"))]]
     return templates.TemplateResponse(
         request,
         "metrics.html",
@@ -481,6 +488,8 @@ async def metrics_page(request: Request, task_id: str):
             "fpga_eval_name": data.get("fpga_eval_name") or "fpga_eval",
             "preprocess_mode_label": data.get("preprocess_mode") or "",
             "eval_data": data.get("eval_data") or {},
+            "stages": stages,
+            "evaluation_contract": data.get("evaluation_contract"),
             "busy": False,
             "current_job": None,
         },

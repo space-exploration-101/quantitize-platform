@@ -15,6 +15,7 @@ logs/
 docs/archive/
 
 # Runtime data (host-mounted, never committed)
+data/.incoming/
 data/shared_data/**
 !data/shared_data/.gitkeep
 data/output_data/**
@@ -24,6 +25,7 @@ data/output_data/**
 *.pt
 *.onnx
 *.bin
+*.tar
 *.tar.gz
 *.zip
 
@@ -36,3 +38,6 @@ data/output_data/**
 *.key
 credentials.*
 secrets.*
+
+# Host-specific evaluation identity
+/pipeline/runner/_lib/kpts_runtime_identity.json

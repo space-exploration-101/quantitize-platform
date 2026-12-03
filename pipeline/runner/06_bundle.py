@@ -52,8 +52,17 @@ def main() -> int:
     slim = not args.full
     cfg = JobConfig.from_job_dir(args.job_dir)
     zip_path = cfg.bundle_zip_path()
+    final_zip_path=zip_path
+    if cfg.evaluation_contract is not None:
+        zip_path=final_zip_path.with_name(final_zip_path.name+".partial")
+        if final_zip_path.exists() or zip_path.exists():
+            raise FileExistsError("Refusing to overwrite KPTS bundle")
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        if cfg.evaluation_contract is not None:
+            contract_path=cfg.results_dir/"evaluation_contract.json"
+            contract_path.write_text(json.dumps(cfg.evaluation_contract,indent=2,ensure_ascii=False),encoding="utf-8")
+            zf.write(cfg.job_root/"input_manifest.json",arcname="input_manifest.json")
         _add_dir(zf, cfg.workspace_dir, "workspace", onnx_name=cfg.onnx_name, slim=slim)
         _add_dir(zf, cfg.results_dir, "results", onnx_name=cfg.onnx_name, slim=slim)
         _add_dir(zf, cfg.logs_dir, "logs", onnx_name=cfg.onnx_name, slim=slim)
@@ -78,6 +87,11 @@ def main() -> int:
         )
         zf.write(readme, arcname="README_bundle.md")
 
+    if cfg.evaluation_contract is not None:
+        with zipfile.ZipFile(zip_path) as check:
+            if check.testzip() is not None:raise RuntimeError("Bundle verification failed")
+        zip_path.rename(final_zip_path)
+        zip_path=final_zip_path
     inv = inventory_zip(zip_path)
     inv_path = cfg.results_dir / "bundle_inventory.json"
     inv_path.parent.mkdir(parents=True, exist_ok=True)

@@ -16,7 +16,7 @@ sys.path.insert(0, str(ENGINE))
 from L43_bin_process import extract_l43_coeffs_from_onnx, generate_l43_wt_bin
 
 
-def pose_decode_model(class_count=21):
+def pose_decode_model(class_count=21, output_order=("boxes", "classes", "keypoints_final")):
     width = 3
     anchors = np.array([[[1, 2, 3], [4, 5, 6]]], dtype=np.float32)
     stride = np.array([[8, 16, 32]], dtype=np.float32)
@@ -35,7 +35,7 @@ def pose_decode_model(class_count=21):
         helper.make_node("Mul", ["keypoints_offset", "renamed_stride"], ["keypoints_scaled"]),
         helper.make_node("Reshape", ["keypoints_scaled", "reshape_shape"], ["keypoints_flat"]),
         helper.make_node("Concat", ["keypoints_flat", "visibility"], ["keypoints_final"], axis=1),
-        helper.make_node("Concat", ["boxes", "classes", "keypoints_final"], ["output"], axis=1),
+        helper.make_node("Concat", list(output_order), ["output"], axis=1),
     ]
     inputs = [
         helper.make_tensor_value_info("distance", TensorProto.FLOAT, [1, 2, width]),
@@ -81,6 +81,19 @@ class L43BinTests(unittest.TestCase):
                 constants = extract_l43_coeffs_from_onnx(self.model, width=3)
                 self.assertEqual(constants.source_names["inferred_nc"], str(class_count))
                 self.assertEqual(constants.source_names["keypoint_tensor"], "keypoints_final")
+
+    def test_extracts_reordered_h200_decode_layout(self):
+        onnx.save(pose_decode_model(output_order=("keypoints_final", "boxes", "classes")), self.model)
+        constants = extract_l43_coeffs_from_onnx(self.model, width=3)
+        self.assertEqual(constants.source_names["box_tensor"], "boxes")
+        self.assertEqual(constants.source_names["keypoint_tensor"], "keypoints_final")
+        self.assertEqual(constants.source_names["inferred_nc"], "21")
+        np.testing.assert_array_equal(constants.stride_bbox, [8, 16, 32])
+
+    def test_rejects_ambiguous_reordered_layout(self):
+        onnx.save(pose_decode_model(6, ("keypoints_final", "boxes", "classes")), self.model)
+        with self.assertRaisesRegex(RuntimeError, "Cannot identify final decoded YOLO output concat"):
+            extract_l43_coeffs_from_onnx(self.model, width=3)
 
     def test_rejects_unexpected_width(self):
         with self.assertRaisesRegex(RuntimeError, "Cannot identify final decoded YOLO output concat"):

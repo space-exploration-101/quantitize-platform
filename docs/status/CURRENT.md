@@ -3,7 +3,7 @@
 
 唯一数据源：[`platform.json`](platform.json)。本页是已验证状态快照，不是实时监控结果；执行操作前仍应按 Runbook 重新检查目标资源。
 
-总更新时间：`2026-09-03T02:15:21+08:00`
+总更新时间：`2026-12-03T15:44:03+08:00`
 
 对应代码：`c6f83e2c0f00c287c4eb25ed1f06aea4441c9556`
 
@@ -26,8 +26,9 @@
 
 - CPU：2x Intel Xeon Gold 6530，128 逻辑 CPU；内存 1 TiB。
 - GPU：4× NVIDIA H200 NVL，每张约 143771 MiB，驱动 `580.82.07`，架构 `sm_90`。
-- API 镜像：`sha256:39131c33957dfe1d924047bc7de3236e57f1c33f31e0291886d6c14d746d0ef6`。
-- Web 镜像：`sha256:af4e5f40d7f9948b516d4584b935a190210b208e3f7809080034801ac46534a3`。
+- API 镜像：`sha256:f633b01c2f85d1fd39bf01e9b9f556056d03c805529781c8879e3172412e8ed2`。
+- Web 镜像：`sha256:7aef48747d3fc4270f85133382ffbcf83ea0c53e831f06978ac777b48743d9e9`。
+- 镜像身份复核时间：`2026-12-03T15:44:03+08:00`。[挂载与归档核对](../evidence/runtime/2026-12-03-h200-source-sync.md)。
 - 校准 provider：默认 `cuda`，失败回退 `cpu`。
 - NVMe scratch：`/data1/ywang/quantitize-scratch`。
 

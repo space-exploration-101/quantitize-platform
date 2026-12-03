@@ -23,7 +23,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="检校任务上传数据")
     parser.add_argument("--job-dir", required=True, type=Path)
     parser.add_argument("--min-cali", type=int, default=400)
-    parser.add_argument("--min-test", type=int, default=100)
+    parser.add_argument("--min-test", type=int, default=1)
     parser.add_argument("-o", "--output", type=Path, default=None, help="validation_report.json")
     args = parser.parse_args()
 

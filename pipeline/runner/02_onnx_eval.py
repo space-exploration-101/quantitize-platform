@@ -95,8 +95,12 @@ def run_onnx_eval(
     input_mode: str,
     *,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    model_role: str = "quantized",
 ) -> int:
     model_path = resolve_eval_model(cfg, model_path)
+    if cfg.evaluation_contract is not None:
+        from kpts_onnx_eval import run_kpts_onnx_eval
+        return run_kpts_onnx_eval(cfg,model_path,input_mode,model_role=model_role,batch_size=batch_size)
     if not model_path.is_file():
         print(f"错误: 模型不存在 {model_path}", file=sys.stderr)
         return 1
@@ -195,6 +199,7 @@ def run_onnx_eval(
 def main() -> int:
     parser = argparse.ArgumentParser(description="ONNX 多图评估")
     parser.add_argument("--job-dir", required=True, type=Path)
+    parser.add_argument("--model-role", choices=("fp16", "quantized"), default="quantized")
     parser.add_argument(
         "--model",
         type=Path,
@@ -219,6 +224,7 @@ def main() -> int:
         args.model,
         args.input_mode,
         batch_size=args.batch_size,
+        model_role=args.model_role,
     )
 
 

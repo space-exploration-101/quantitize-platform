@@ -60,6 +60,10 @@ Runner 脚本在 `bootstrap_platform_script()` 里也会自动剔除 `isaac-sim`
 
 ## 2. Job 目录约定
 
+当前 Gray1 量化 ABI 为 `images` / FLOAT16 / NCHW `[1,1,1280,1280]`，
+Pose 输出为 `[1,4+nc+6,34000]`。量化入口检查 ONNX 输入 ABI，PT 导出前检查首个卷积为单通道。
+`passthrough` 与 `color_to_gray` 只改变取灰方式，不改变模型的通道数。
+
 默认根：`data/output_data/<task_id>/`（可用环境变量 `OUTPUT_DATA_ROOT`）。
 
 ```text
@@ -75,6 +79,10 @@ logs/<step>.log          # 全量 runner 写入
 manifest.json            # 八步状态
 *_quantized_bundle.zip   # 最终交付包
 ```
+
+部署启用 `TASK_SCRATCH_ROOT` 时，`workspace/` 与 `fpga_test_pack/` 可位于 scratch，
+不要根据任务目录拼出实际绝对路径。成功任务在 ZIP 验证后才清理 scratch，失败时先复制并校验
+`failure_artifacts`。本次核对的生产挂载和镜像恢复边界见 [H200 同步清单](../docs/evidence/runtime/2026-12-03-h200-source-sync.md)。
 
 路径由 `JobConfig`（`runner/_lib/job_config.py`）拼出，例如：
 
@@ -157,10 +165,10 @@ validate?
 （勿直接改旧 `quantitize/output_data/...`）：
 
 ```bash
-cd /home/rs/wrs/onnxviewe/quantitize-platform
-export PY=/home/rs/miniconda3/envs/yolov8/bin/python
-export JOB=data/output_data/20260727_151741_aituosh_moon_0727_2
-# 该 job：onnx_name=aituosh_moon_0727_2，preprocess_mode=grayscale_r_channel
+cd /path/to/quantitize-platform
+export PY="${YOLOV8_PYTHON:-/opt/ywang/yolo-runtime/bin/python}"
+export JOB=data/output_data/independent_example
+# 示例 job：onnx_name=example_pose，preprocess_mode=passthrough
 ```
 
 一键全流程（会覆盖该 job 下 workspace/results/logs/manifest 等）：
@@ -192,10 +200,10 @@ $PY pipeline/runner/01_pt_eval.py --job-dir "$JOB"
 ```bash
 $PY pipeline/engine/quantitize.py \
   "$JOB/workspace" \
-  aituosh_moon_0727_2 \
+  example_pose \
   "$JOB/input/model.pt" \
   --cali-dir "$JOB/input/cali" \
-  --preprocess-mode grayscale_r_channel
+  --preprocess-mode passthrough
 ```
 
 校准目录解析优先级（不再写死 `engine/cali_data`）：
@@ -215,9 +223,9 @@ $PY pipeline/engine/quantitize.py \
 
 | 文件 | 含义 |
 |------|------|
-| `aituosh_moon_0727_2_fp16.onnx` | FP16 中间模型 |
-| `aituosh_moon_0727_2.onnx` | 量化模型（后续评测用） |
-| `aituosh_moon_0727_2_output.onnx` | 抽 bin 用 output 模型 |
+| `example_pose_fp16.onnx` | FP16 中间模型 |
+| `example_pose.onnx` | 量化模型（后续评测用） |
+| `example_pose_output.onnx` | 抽 bin 用 output 模型 |
 
 日志中应出现已加载 `patches/.../quant_utils.py` 与 `conv.py`。
 
@@ -226,7 +234,7 @@ $PY pipeline/engine/quantitize.py \
 ```bash
 $PY pipeline/runner/02_onnx_eval.py \
   --job-dir "$JOB" \
-  --model "$JOB/workspace/aituosh_moon_0727_2.onnx" \
+  --model "$JOB/workspace/example_pose.onnx" \
   --input-mode direct \
   --batch-size 8
 ```
@@ -246,7 +254,7 @@ $PY pipeline/runner/04_generate_fpga_test_pack.py --job-dir "$JOB"
 ```bash
 $PY pipeline/runner/02_onnx_eval.py \
   --job-dir "$JOB" \
-  --model "$JOB/workspace/aituosh_moon_0727_2.onnx" \
+  --model "$JOB/workspace/example_pose.onnx" \
   --input-mode fpga_side_view \
   --batch-size 8
 ```
@@ -258,7 +266,7 @@ $PY pipeline/runner/02_onnx_eval.py \
 ```bash
 mkdir -p "$JOB/workspace/bin"
 $PY pipeline/engine/check_certain_layer_multi.py \
-  "$JOB/workspace/aituosh_moon_0727_2_output.onnx" \
+  "$JOB/workspace/example_pose_output.onnx" \
   "$JOB/workspace/bin" --preprocess-mode passthrough
 ```
 
@@ -272,7 +280,7 @@ OUT_ALL="$JOB/workspace/all_bin"
 RENAMED="$JOB/workspace/renamed_weights_bin"
 mkdir -p "$OUT_ALL" "$RENAMED"
 
-$PY pipeline/engine/01_rename_wt_files.py "$SRC_BIN" "$RENAMED" "$JOB/workspace/aituosh_moon_0727_2_output.onnx"
+$PY pipeline/engine/01_rename_wt_files.py "$SRC_BIN" "$RENAMED" "$JOB/workspace/example_pose_output.onnx"
 $PY pipeline/engine/02_merge_wt_files.py  "$RENAMED" "$OUT_ALL"
 # runner 要求存在 ALL_WT.bin（若只有 ALL_wt.bin 会改名）
 $PY pipeline/engine/03_rename_bn_files.py "$SRC_BIN" "$RENAMED"
@@ -291,7 +299,7 @@ $PY pipeline/engine/04_merge_bn.py        "$RENAMED" "$OUT_ALL"
 $PY pipeline/runner/06_bundle.py --job-dir "$JOB"
 ```
 
-**预期：** `$JOB/20260727_151741_aituosh_moon_0727_2_quantized_bundle.zip`（及可能的 `README_bundle.md`）。
+**预期：** `$JOB/independent_example_quantized_bundle.zip`（及可能的 `README_bundle.md`）。
 
 ### 5.3 如何判断成功
 
@@ -358,3 +366,48 @@ bootstrap_platform_script()
 4. `runner/_lib/runner_core.py`  
 5. `runner/_lib/job_config.py`、`env.py`  
 6. `engine/quantitize.py` 开头（补丁加载）
+
+## 10. 版本化 KPTS v1 评价
+
+`01_pt_eval.py` 支持任务配置中显式声明的 `evaluation_contract.profile=kpts_pixel_v1`。
+未声明该字段的历史任务保持原来的框级评价路径；未知或不完整的显式合同会失败，不自动猜测标签语义。
+
+该配置必须冻结标准 YOLO Pose 标签格式、完整类别表、两点编号、输入/模型哈希、net1280 坐标、目标关联、可见性和阈值。
+公共数值定义见 `runner/_lib/kpts_metrics.py`，PT 接入见 `runner/_lib/kpts_pt_eval.py`。
+关键点误差、覆盖率及 1/2/5 px 成功率位于 `summary.json` 的 `keypoint_metrics`，框级旧字段仅作辅助，`pixel_error` 仍表示框中心误差。
+没有合格点时比率和误差为 null，不将缺失预测计为零误差；逐点明细写入 `keypoints_per_point.csv`。
+
+仅重评 PT 时使用独立任务目录并执行：
+
+```bash
+$PY pipeline/runner/01_pt_eval.py --job-dir "$NEW_PT_JOB"
+```
+
+结果先写入 `results/pt_eval.partial`，全部完成后发布为 `results/pt_eval`；已有结果或未完成目录不覆盖。
+单独 PT 入口不会执行量化或 FPGA 操作，也不会把旧任务结果自动改成新标准。
+
+新建任务由测试集登记的 `evaluation_profile` 和 `label_schema` 决定标准；新上传 ZIP 必须含 `evaluation_metadata.json`。
+历史格式显式登记为 `legacy_pose_kpt_center_v1`，既有缺失合同的任务继续旧路径。
+标准格式的最小元数据例子如下（类别表必须完整，不能用省略号）：
+
+```json
+{"evaluation_profile":"kpts_pixel_v1","label_schema":"yolo_pose_normalized_v1","coordinate_space":"net1280_pixels","kpt_shape":[2,3],"nc":2,"class_names":{"0":"A","1":"B"},"keypoint_semantics_status":"label_index_only_pending_geographic_definition"}
+```
+
+新任务创建时冻结模型/图片/标签 SHA-256、类别表和评价合同，标记 `execution_scope=full_pipeline_v1`。
+旧的 PT 专用合同没有该标记，仍不能用于全流程；不得原地改变已有结果的合同。
+全流程在 ONNX 评价步骤依次生成 B（FP16 基线）和 C（量化模型），再评价 D（软件输入回环）。
+A/B/C/D 均使用同一 GT 解析和逐点统计；B→A、C→B/A、D→C 比较保存在 `prediction_drift.json`。
+漂移在共同有效点上按 GT 身份比较，另报全部合格点分母的覆盖/S@r 变化和排除原因；没有样本为 null。
+量化后记录 `results/model_artifacts.json` 绑定源 PT 与两种 ONNX 的哈希，后续阶段检查该身份。
+回环包 manifest 绑定合同与 source/side_view/bin 哈希，回环评价验证它们，结果不代表 FPGA 硬件验收。
+旧离线 FPGA 脚本拒绝新版合同，防止用旧算法误报新版硬件通过。
+网页提供 KPTS 主面板、全部红绿对照图和 CSV/原始预测下载；框中心误差与历史代理分数仍单独解释。
+数值标准版本不自动代表业务通过，逐类地理语义、业务精度与量化退化门槛仍须另行确认。
+KPTS ONNX 默认使用 CPUExecutionProvider；可显式配置 `KPTS_ORT_PROVIDER`，不可用时失败，不静默换 provider。
+
+### PT 无预测
+
+没有检测框且关键点张量也为空时，评估继续，保留有标注图像上的漏检与点覆盖分母。
+框与关键点不匹配、或非空数据的形状错误仍会带图像名报错。运行时镜像身份应由部署环境
+就地提供，不从 Git 复制生产身份文件。

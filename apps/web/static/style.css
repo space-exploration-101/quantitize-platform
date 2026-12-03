@@ -1,4 +1,15 @@
 body { font-family: system-ui, sans-serif; margin: 0; background: #f5f5f5; color: #222; }
+.metric-help { font: inherit; font-weight: inherit; color: inherit; background: transparent; border: 0; border-bottom: 1px dotted #60758d; border-radius: 0; margin: 0; padding: 0.12rem 0; cursor: help; text-align: inherit; }
+.metric-help:hover, .metric-help:focus-visible { color: #145d96; }
+.metric-help:focus-visible { outline: 2px solid #3686c5; outline-offset: 3px; }
+.metric-help-icon { color: #45728f; font-size: 0.85em; white-space: nowrap; }
+.metric-help-tooltip { position: fixed; z-index: 10000; width: 380px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow-y: auto; box-sizing: border-box; padding: 0.8rem 1rem; background: #172738; color: #fff; border: 1px solid #43586e; border-radius: 8px; box-shadow: 0 5px 18px #0004; font: 14px/1.7 system-ui, sans-serif; white-space: pre-line; text-align: left; }
+.metric-help-tooltip[hidden] { display: none; }
+.metric-help-cell { cursor: help; }
+.metric-help-cell:hover, .metric-help-cell:focus-visible { background: #edf5fb; outline: 1px solid #5d91b7; outline-offset: -1px; }
+.metric-reference { margin: 1rem 0; padding: 0.8rem 1rem; border: 1px solid #b4c7d8; border-radius: 6px; background: #f5f9fc; }
+.metric-reference dt { font-weight: 600; margin-top: 0.8rem; }
+.metric-reference dd { margin: 0.3rem 0 0.8rem 1rem; line-height: 1.65; }
 nav { background: #1a1a2e; padding: 0.75rem 1.5rem; }
 nav a { color: #eee; margin-right: 1rem; text-decoration: none; }
 nav .badge { color: #ffd166; font-size: 0.9rem; }

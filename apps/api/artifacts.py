@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
 from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -21,9 +22,10 @@ from bundle_inventory import format_bytes, inventory_job_dir, inventory_zip  # n
 from constants import IMAGE_EXTS  # noqa: E402
 from job_config import JobConfig  # noqa: E402
 from shared_datasets import load_registry  # noqa: E402
+from eval_common import split_error_assignments  # noqa: E402
 
-EVAL_NAMES = ("pt_eval", "onnx_eval", "fpga_input_roundtrip_eval", "fpga_eval")
-CASE_SUBDIRS = ("error_cases", "success_cases")
+EVAL_NAMES = ("pt_eval", "onnx_fp16_eval", "onnx_eval", "fpga_input_roundtrip_eval", "fpga_eval")
+CASE_SUBDIRS = ("error_cases", "success_cases", "kpts_visualizations")
 _SAFE_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$")
 _IMAGE_MIME = {
     ".jpg": "image/jpeg",
@@ -91,6 +93,55 @@ def _load_error_groups(cfg: JobConfig, name: str) -> dict:
     }
 
 
+@lru_cache(maxsize=16)
+def _saved_detection_diagnostics(path: str, mtime_ns: int, size: int, eval_iou: float) -> dict:
+    """Count full saved predictions; classification errors are a subset of FP/FN."""
+    records=json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(records,list) or not records:
+        raise ValueError("No complete saved prediction records")
+    counts={"TP":0,"FP":0,"FN":0,"class_error":0}
+    image_counts={"class_error":0,"fp":0,"fn":0}
+    samples={"class_error":[],"fp":[],"fn":[]}
+    seen=set()
+    for record in sorted(records,key=lambda r:r["image"]):
+        image=record["image"]
+        if image in seen:raise ValueError("Duplicate image in saved predictions")
+        seen.add(image)
+        boxes=record["pred_boxes"];gt=[o["bbox"] for o in record["ground_truth"]]
+        tp,remaining_fp,remaining_fn,ce=split_error_assignments(boxes,gt,eval_iou)
+        fp=len(remaining_fp)+len(ce);fn=len(remaining_fn)+len(ce)
+        actual={"TP":len(tp),"FP":fp,"FN":fn}
+        if any(record["metrics"][k]!=v for k,v in actual.items()):
+            raise ValueError("Saved object counts disagree with full prediction records")
+        for key,v in actual.items():counts[key]+=v
+        counts["class_error"]+=len(ce)
+        case={"image":image,"overlay":image,"TP":len(tp),"FP":fp,"FN":fn,"class_error":len(ce)}
+        for key,has_issue in [("class_error",bool(ce)),("fp",fp>0),("fn",fn>0)]:
+            if has_issue:
+                image_counts[key]+=1
+                if len(samples[key])<10:samples[key].append(case)
+    return {"status":"complete","source":"full saved predictions; no new inference","counts":counts,
+            "fp_excluding_class_errors":counts["FP"]-counts["class_error"],
+            "fn_excluding_class_errors":counts["FN"]-counts["class_error"],
+            "image_counts":image_counts,"sample_cases":samples,"n_images":len(seen)}
+
+
+def detection_diagnostics(cfg: JobConfig,name: str,summary: Optional[dict]) -> dict:
+    result={"status":"not_available","counts":{k:summary.get(k) if summary else None for k in ["TP","FP","FN"]},
+            "class_error_count":None,"image_counts":None,"sample_cases":None,
+            "legacy_samples_exported":(cfg.results_dir/name/"error_cases.json").is_file()}
+    path=cfg.results_dir/name/"predictions_and_ground_truth.json"
+    if not summary or summary.get("evaluation_profile")!="kpts_pixel_v1" or not path.is_file():return result
+    try:
+        stat=path.stat()
+        full=_saved_detection_diagnostics(str(path),stat.st_mtime_ns,stat.st_size,summary["evaluation_contract"]["match_iou"])
+        if full["n_images"]!=summary["n_images"] or any(full["counts"][k]!=summary[k] for k in ["TP","FP","FN"]):
+            raise ValueError("Summary and raw predictions differ")
+        return {**result,**full,"class_error_count":full["counts"]["class_error"]}
+    except (OSError,ValueError,KeyError,TypeError) as error:
+        return {**result,"status":"unavailable_or_inconsistent","reason":str(error)}
+
+
 def eval_dataset_desc(cfg: JobConfig) -> dict:
     images_dir = cfg.test_images_dir
     labels_dir = cfg.test_labels_dir
@@ -121,7 +172,7 @@ def eval_dataset_desc(cfg: JobConfig) -> dict:
     reg_meta: dict = {}
     if cfg.test_dataset_id:
         reg_meta = load_registry().get("test", {}).get(cfg.test_dataset_id, {}) or {}
-    name_map = {int(k): str(v) for k, v in (reg_meta.get("class_names") or {}).items()}
+    name_map = {int(k): str(v) for k, v in ((cfg.evaluation_contract or {}).get("class_names") or reg_meta.get("class_names") or {}).items()}
     class_rows = []
     for cid in sorted(set(inst) | set(range(cfg.nc))):
         class_rows.append(
@@ -161,6 +212,13 @@ def metrics_payload(cfg: JobConfig) -> dict[str, Any]:
         roundtrip_name = "fpga_eval"
         roundtrip_summary = load_summary(roundtrip_name)
 
+    stages=[]
+    for key,label in [("pt_eval","A · PT FP32"),("onnx_fp16_eval","B · FP16 ONNX"),("onnx_eval","C · 量化 ONNX"),(roundtrip_name,"D · 软件输入回环")]:
+        summary=load_summary(key)
+        cases=[]
+        if summary and summary.get("evaluation_profile")=="kpts_pixel_v1":
+            cases=[{"image":p.name,"overlay":p.name} for p in sorted((cfg.results_dir/key/"kpts_visualizations").glob("*.png")) if p.is_file()]
+        stages.append({"name":key,"label":label,"summary":summary,"cases":cases,"diagnostics":detection_diagnostics(cfg,key,summary)})
     return {
         "task_id": cfg.job_id,
         "display_name": cfg.display_name,
@@ -174,7 +232,18 @@ def metrics_payload(cfg: JobConfig) -> dict[str, Any]:
         "onnx_errors": _load_error_groups(cfg, "onnx_eval"),
         "fpga_errors": _load_error_groups(cfg, roundtrip_name),
         "eval_data": eval_dataset_desc(cfg),
+        "stages": stages,
+        "evaluation_contract": cfg.evaluation_contract,
     }
+
+
+def evaluation_data_response(cfg,eval_name,filename):
+    allowed={"summary.json","evaluation_contract.json","keypoints_per_point.csv","per_image.csv","predictions_and_ground_truth.json","prediction_drift.json","run_metadata.json","SHA256SUMS"}
+    if eval_name not in EVAL_NAMES or filename not in allowed:
+        raise HTTPException(status_code=404,detail="unknown evaluation artifact")
+    root=(cfg.results_dir/eval_name).resolve();path=(root/filename).resolve()
+    if not path.is_relative_to(root) or not path.is_file():raise HTTPException(status_code=404,detail="evaluation artifact not found")
+    return FileResponse(path,filename=filename,headers={"Cache-Control":"no-cache"})
 
 
 def bundle_inventory_payload(cfg: JobConfig) -> dict[str, Any]:

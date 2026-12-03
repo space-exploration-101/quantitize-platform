@@ -1,0 +1,47 @@
+{% from "metric_help.html" import metric with context %}
+{% macro number(x) %}{% if x is number %}{{ '%.4f'|format(x) }}{% else %}无样本{% endif %}{% endmacro %}
+{% macro percent(x) %}{% if x is number %}{{ '%.2f'|format(x*100) }}%{% else %}无样本{% endif %}{% endmacro %}
+<section class="kpts-panel">
+  <h2>关键点定位评价</h2>
+  <p>坐标单位：net1280 像素。GT v=1/2 合格；同类框一对一 IoU≥0.5 关联；预测点分数≥0.5。K1/K2 固定对应。</p>
+  <p>误差仅统计有效点；覆盖率与 S@1/2/5px 均以全部 GT 合格点为分母。未关联和无效预测计失败。无样本显示“无样本”。</p>
+  <p>数值结果供比较；业务精度门槛与逐类地理语义尚未验收。软件输入回环不代表 FPGA 实机结果。</p>
+  {% for stage in stages %}{% set s=stage.summary %}
+  <article>
+    <h3>{{ stage.label }} · {{ s.evaluation_profile if s and s.evaluation_profile else ('历史框评价' if s else '未评估') }}</h3>
+    {% if s and s.evaluation_profile == 'kpts_pixel_v1' %}{% set k=s.keypoint_metrics %}
+    <p>合同 SHA-256：<code>{{ s.evaluation_contract_sha256 }}</code> · 地理语义：{{ s.evaluation_contract.keypoint_semantics_status }}</p>
+    <div style="overflow-x:auto"><table>
+      <tr><th>{{ metric('point_identity', '点位') }}</th><th>{{ metric('eligible_gt', '合格 GT') }}</th><th>{{ metric('valid_count', '有效预测') }}</th><th>{{ metric('coverage', '覆盖率') }}</th><th>{{ metric('l1_mean', 'L1 均值') }}</th><th>{{ metric('l2_mean', 'L2 均值') }}</th><th>{{ metric('l2_median', 'L2 中位数') }}</th><th>{{ metric('l2_p95', 'L2 P95') }}</th><th>{{ metric('l2_max', 'L2 最大值') }}</th><th>{{ metric('success_1', 'S@1px') }}</th><th>{{ metric('success_2', 'S@2px') }}</th><th>{{ metric('success_5', 'S@5px') }}</th></tr>
+      {% for label,p in [('总体',k.overall),('K1',k.per_keypoint.K1),('K2',k.per_keypoint.K2)] %}
+      <tr><td>{{ label }}</td><td>{{ p.gt_eligible_count }}</td><td>{{ p.valid_prediction_count }}</td><td>{{ percent(p.coverage) }}</td><td>{{ number(p.l1.mean_px) }}</td><td>{{ number(p.l2.mean_px) }}</td><td>{{ number(p.l2.median_px) }}</td><td>{{ number(p.l2.p95_px) }}</td><td>{{ number(p.l2.max_px) }}</td><td>{{ percent(p.success_within['1px'].rate) }}</td><td>{{ percent(p.success_within['2px'].rate) }}</td><td>{{ percent(p.success_within['5px'].rate) }}</td></tr>
+      {% endfor %}
+    </table></div>
+    <p>{{ metric('point_states', '点位状态') }}：{{ k.overall.status_counts }}</p>
+    <details><summary>类别与分组明细</summary>
+      <table><tr><th>类别</th><th>{{ metric('point_identity', '点位') }}</th><th>{{ metric('eligible_gt', 'GT 合格点') }}</th><th>{{ metric('valid_count', '有效预测') }}</th><th>{{ metric('coverage', '覆盖率') }}</th><th>{{ metric('l2_mean_p95', 'L2 均值 / P95') }}</th><th>{{ metric('success_5', 'S@5px') }}</th></tr>
+      {% for cid,c in k.per_class.items() %}{% for label,p in [('总体',c.overall),('K1',c.per_keypoint.K1),('K2',c.per_keypoint.K2)] %}
+      <tr><td>{{ cid }} · {{ c.name }}</td><td>{{ label }}</td><td>{{ p.gt_eligible_count }}</td><td>{{ p.valid_prediction_count }}</td><td>{{ percent(p.coverage) }}</td><td>{{ number(p.l2.mean_px) }} / {{ number(p.l2.p95_px) }}</td><td>{{ percent(p.success_within['5px'].rate) }}</td></tr>
+      {% endfor %}{% endfor %}</table>
+      {% for label,groups in [('可见性',k.by_visibility),('难度',k.by_difficulty),('框面积',k.by_bbox_size)] %}
+      <h4>{{ metric({'可见性':'visibility_group', '难度':'difficulty_group', '框面积':'size_group'}[label], label) }}</h4><table><tr><th>分组</th><th>{{ metric('eligible_gt', 'GT 合格点') }}</th><th>{{ metric('valid_count', '有效点') }}</th><th>{{ metric('coverage', '覆盖率') }}</th><th>{{ metric('l2_mean_p95', 'L2 均值 / P95') }}</th><th>{{ metric('success_5', 'S@5px') }}</th></tr>
+      {% for group,p in groups.items() %}<tr><td>{{ group }}</td><td>{{ p.gt_eligible_count }}</td><td>{{ p.valid_prediction_count }}</td><td>{{ percent(p.coverage) }}</td><td>{{ number(p.l2.mean_px) }} / {{ number(p.l2.p95_px) }}</td><td>{{ percent(p.success_within['5px'].rate) }}</td></tr>{% endfor %}</table>
+      {% endfor %}
+    </details>
+    {% if s.prediction_drift %}<details><summary>相对前阶段的关键点漂移与覆盖变化</summary>
+      <p>漂移只在同一 GT、同一编号且两阶段均有效的点上计算；覆盖率与成功率变化仍使用全部合格 GT 点。未按业务门槛判定。</p>
+      {% for reference,d in s.prediction_drift.items() %}<h4>{{ reference }} → {{ stage.name }}</h4>
+      {% if d.overall %}<div style="overflow-x:auto"><table><tr><th>{{ metric('point_identity', '点位') }}</th><th>{{ metric('common_valid', '共同有效 / 合格 GT') }}</th><th>{{ metric('coordinate_drift', '坐标漂移均值 / P95 / 最大值（px）') }}</th><th>{{ metric('common_gt_delta', '同集合 GT 平均误差变化（px）') }}</th><th>{{ metric('coverage_delta', '覆盖率变化（百分点）') }}</th><th>{{ metric('success_5_delta', 'S@5px 变化（百分点）') }}</th></tr>
+      {% for label,p in [('总体',d.overall),('K1',d.per_keypoint.K1),('K2',d.per_keypoint.K2)] %}
+      <tr><td>{{ label }}</td><td>{{ p.common_valid_count }} / {{ p.gt_eligible_count }}</td><td>{{ number(p.coordinate_drift_l2.mean_px) }} / {{ number(p.coordinate_drift_l2.p95_px) }} / {{ number(p.coordinate_drift_l2.max_px) }}</td><td>{{ number(p.common_gt_mean_l2_change_px) }}</td><td>{{ number(p.coverage_change_pp) }}</td><td>{{ number(p.success_change_pp['5px']) }}</td></tr>{% endfor %}</table></div>
+      <p>{{ metric('excluded_states', '排除点的状态变化') }}：{{ d.overall.excluded_state_transitions }}</p>
+      {% else %}<p>前阶段结果不可用，未计算漂移。</p>{% endif %}{% endfor %}
+    </details>{% endif %}
+    <p>下载：{% for filename,label in [('summary.json','完整指标'),('keypoints_per_point.csv','逐点 CSV'),('per_image.csv','逐图 CSV'),('predictions_and_ground_truth.json','原始预测与 GT'),('run_metadata.json','运行元数据'),('evaluation_contract.json','评价合同')] %}<a href="/tasks/{{ cfg.job_id }}/results/{{ stage.name }}/data/{{ filename }}">{{ label }}</a> · {% endfor %}</p>
+    <details><summary>红色预测 / 绿色真值 · 全部 {{ stage.cases|length }} 张图</summary><div class="success-grid">
+      {% for c in stage.cases %}<article class="success-card"><img src="/tasks/{{ cfg.job_id }}/results/{{ stage.name }}/kpts_visualizations/{{ c.overlay }}" alt="{{ c.image }}" loading="lazy"><p>{{ c.image }}</p></article>{% endfor %}
+    </div></details>
+    {% elif s %}<p>该阶段保留历史框评价，没有 KPTS 结果；未将框中心误差改名为关键点误差。</p>
+    {% else %}<p>尚无该阶段结果。</p>{% endif %}
+  </article>{% endfor %}
+</section>

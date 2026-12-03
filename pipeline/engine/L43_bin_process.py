@@ -176,9 +176,15 @@ def _find_final_concat(
         w = widths[0]
         if width is not None and w != width:
             continue
-        if channel_dims[0] != 4 or channel_dims[2] != 6:
-            continue
-        return node, node.input[0], node.input[1], node.input[2], channel_dims[1], w
+        # The canonical layout takes precedence, including when nc is 4 or 6.
+        if channel_dims[0] == 4 and channel_dims[2] == 6:
+            return node, node.input[0], node.input[1], node.input[2], channel_dims[1], w
+        # Also accept the H200 reordered layout when channel counts identify
+        # exactly one box branch, one keypoint branch and one class branch.
+        if channel_dims.count(4) == 1 and channel_dims.count(6) == 1:
+            box_idx, kpt_idx = channel_dims.index(4), channel_dims.index(6)
+            cls_idx = 3 - box_idx - kpt_idx
+            return node, node.input[box_idx], node.input[cls_idx], node.input[kpt_idx], channel_dims[cls_idx], w
 
     detail = [
         (node.name, list(node.input), [shapes.get(name) for name in node.input])

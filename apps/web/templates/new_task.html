@@ -24,7 +24,7 @@
   <label>测试数据集（含 FPGA 测试包子目录）
     <select name="test_dataset_id" required>
       {% for d in test_datasets %}
-      <option value="{{ d.id }}">{{ d.display_name }}</option>
+      <option value="{{ d.id }}">{{ d.display_name }} · {{ 'KPTS v1' if d.evaluation_profile == 'kpts_pixel_v1' else ('历史评价' if d.evaluation_profile == 'legacy_pose_kpt_center_v1' else '待登记评价格式') }}</option>
       {% endfor %}
     </select>
   </label>
@@ -37,12 +37,14 @@
   </label>
   <p class="hint">两种模式都把图变成 1 通道再送进量化模型。不做处理：已是灰度或 R-only（取 R，不跑 BGR2GRAY）。彩图转灰度：彩色图用 BGR2GRAY。resize 和 /255 两种都会做。</p>
   <p class="hint">新任务请换显示名，勿覆盖旧作业目录。选完后点下方「创建任务」，再在监控页「开始流水线」。</p>
+  <p class="hint">评价标准按测试集登记信息固定。KPTS v1 要求已有 1280×1280 单通道灰度图并选择「不做处理」。地理点定义与业务精度门槛仍需单独确认。</p>
   <label>模型 model.pt <input type="file" name="model_pt" accept=".pt" required></label>
   <button type="submit" {% if busy %}disabled{% endif %}>创建任务</button>
 </form>
 
 <h2>方式 B — 整包 zip 上传</h2>
 <p>结构：<code>model.pt</code>、<code>cali/</code>、<code>test/images/</code>、<code>test/labels/</code>（数据会拷入本任务，不复用共享集）</p>
+<p>新包另需 <code>evaluation_metadata.json</code> 明确评价版本、标签格式及类别/点位定义；缺失时拒绝创建。</p>
 <form action="/tasks" method="post" enctype="multipart/form-data" class="form-block">
   <label>任务显示名 <input name="display_name" required></label>
   <label>ONNX 基名 <input name="onnx_name" placeholder="默认同显示名"></label>

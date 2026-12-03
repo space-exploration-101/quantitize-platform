@@ -23,6 +23,7 @@ from apps.api.artifacts import (
     bundle_inventory_payload,
     input_manifest_response,
     metrics_payload,
+    evaluation_data_response,
     overlay_file_response,
 )
 from apps.api.create_task import (
@@ -51,6 +52,7 @@ from shared_datasets import (  # noqa: E402
     list_cali_datasets,
     list_dataset_catalog,
     list_test_datasets,
+    load_registry,
 )
 
 # 单层目录名：禁止穿越。允许 Unicode（历史任务可能把中文写进目录名）。
@@ -87,6 +89,7 @@ def _dataset_payload(entry) -> dict[str, Any]:
         "path": entry.rel_path,
         "image_count": entry.image_count,
         "note": entry.note,
+        "evaluation_profile": load_registry().get("test",{}).get(entry.id,{}).get("evaluation_profile","") if entry.kind=="test" else "",
     }
 
 
@@ -276,6 +279,18 @@ def task_metrics(task_id: str) -> dict[str, Any]:
 def task_bundle_inventory(task_id: str) -> dict[str, Any]:
     cfg = JobConfig.from_job_dir(_job_dir(task_id))
     return bundle_inventory_payload(cfg)
+
+
+@app.get("/api/tasks/{task_id}/results/{eval_name}/kpts_visualizations/{filename}")
+def task_kpts_image(task_id: str, eval_name: str, filename: str):
+    cfg=JobConfig.from_job_dir(_job_dir(task_id))
+    return overlay_file_response(cfg,eval_name,"kpts_visualizations",filename)
+
+
+@app.get("/api/tasks/{task_id}/results/{eval_name}/data/{filename}")
+def task_eval_data(task_id: str,eval_name: str,filename: str):
+    cfg=JobConfig.from_job_dir(_job_dir(task_id))
+    return evaluation_data_response(cfg,eval_name,filename)
 
 
 @app.get("/api/tasks/{task_id}/input_manifest")

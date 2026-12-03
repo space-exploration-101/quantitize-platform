@@ -33,6 +33,11 @@ from preprocess import bgr_for_pt_predict, imread_unicode  # noqa: E402
 
 
 def run_pt_eval(cfg: JobConfig) -> int:
+    if cfg.evaluation_contract is not None:
+        from kpts_pt_eval import run_kpts_pt_eval
+
+        return run_kpts_pt_eval(cfg)
+
     try:
         from ultralytics import YOLO
     except ImportError:

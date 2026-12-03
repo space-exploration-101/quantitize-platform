@@ -70,6 +70,9 @@ def main() -> int:
     parser.add_argument("--job-dir", required=True, type=Path)
     args = parser.parse_args()
     cfg = JobConfig.from_job_dir(args.job_dir)
+    if cfg.evaluation_contract is not None:
+        from kpts_contract import verify_inputs
+        verify_inputs(cfg)
     images = list_test_images(cfg.test_images_dir)
     if len(images) < cfg.min_test_images:
         print(
@@ -124,6 +127,11 @@ def main() -> int:
                 "label": str(label_path.relative_to(cfg.job_root)) if label_path.is_file() else None,
             }
         )
+        if cfg.evaluation_contract is not None:
+            from kpts_metrics import canonical_sha256
+            from kpts_pt_eval import sha256
+            manifest_entries[-1].update({"evaluation_contract_sha256":canonical_sha256(cfg.evaluation_contract),
+                "source_image_sha256":sha256(img_path),"side_view_sha256":sha256(side_path),"bin_sha256":sha256(bin_path)})
         if (idx + 1) % 50 == 0 or idx + 1 == len(converted):
             print(f"  converted {idx + 1}/{len(converted)}", flush=True)
 

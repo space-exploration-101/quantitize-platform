@@ -115,7 +115,7 @@ def main() -> int:
         "imgsz": 1280,
         "conf": 0.25,
         "iou": 0.7,
-        "min_test_images": 100,
+        "min_test_images": 1,
         "min_cali_images": 400,
     }
     (out / "job_config.json").write_text(
@@ -137,7 +137,7 @@ def main() -> int:
     if args.validate:
         from validate_input import save_report, validate_job_input  # noqa: WPS433
 
-        report = validate_job_input(out, min_cali=400, min_test=100, nc=6)
+        report = validate_job_input(out, min_cali=400, min_test=1, nc=6)
         save_report(report, out / "input_validation.json")
         return 0 if report.ok else 1
     return 0

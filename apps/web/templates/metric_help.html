@@ -1,0 +1,7 @@
+{% macro metric(key, label) -%}
+{% set help = (metric_help|default({})).get(key) %}
+{% if help %}
+{% set explanation = '计算：' ~ help.formula ~ '\n用途：' ~ help.purpose ~ '\n注意：' ~ help.note %}
+<button type="button" class="metric-help" data-metric-key="{{ key }}" data-metric-help="{{ explanation }}" title="{{ explanation }}" aria-label="{{ label }}：指标说明">{{ label }} <span aria-hidden="true" class="metric-help-icon">ⓘ</span></button>
+{% else %}{{ label }}{% endif %}
+{%- endmacro %}

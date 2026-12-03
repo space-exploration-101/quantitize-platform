@@ -77,6 +77,8 @@ def match_boxes_iou(gt_boxes, pred_boxes, iou_thresh):
 
 def run_eval_json(gt_path: Path, pred_path: Path, iou_thresh: float = 0.5) -> dict:
     gt_dict = load_json_dict(gt_path)
+    if any(e.get("evaluation_contract") is not None for e in gt_dict.values()):
+        raise ValueError("Legacy offline FPGA evaluator cannot score KPTS v1 contracts; hardware KPTS validation is a separate stage")
     pred_dict = load_json_dict(pred_path)
     all_names = sorted(set(gt_dict.keys()) | set(pred_dict.keys()))
     tp = fp = fn = tn = 0

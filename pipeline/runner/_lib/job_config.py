@@ -51,6 +51,7 @@ class JobConfig:
     input_channels: int = 1
     input_semantics: str = "gray1"
     use_scratch: bool = False
+    evaluation_contract: Optional[dict] = None
 
     @classmethod
     def from_job_dir(cls, job_dir: Path, **overrides) -> "JobConfig":
@@ -86,6 +87,7 @@ class JobConfig:
             input_channels=1,
             input_semantics="gray1",
             use_scratch=bool(data.get("use_scratch", False)),
+            evaluation_contract=data.get("evaluation_contract"),
         )
 
     @classmethod
