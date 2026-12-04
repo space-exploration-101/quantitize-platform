@@ -25,6 +25,7 @@ services:
       QUANTIZE_CALIBRATION_PROVIDER: "${QUANTIZE_CALIBRATION_PROVIDER:-cuda}"
       YOLOV8_PYTHON: /opt/ywang/yolo-runtime/bin/python
       PYTHONPATH: /workspace/src/Yolo_fine/ultralytics
+      PYTHONDONTWRITEBYTECODE: "1"
       YOLO_INPUT_CHANNELS: "1"
       YOLO_INPUT_SEMANTICS: gray1
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
@@ -63,6 +64,7 @@ services:
     environment:
       WEB_DEMO_MODE: "${WEB_DEMO_MODE:-0}"
       API_BASE_URL: http://quantitize-api:8000
+      PYTHONDONTWRITEBYTECODE: "1"
       PORT: "8080"
     volumes:
       - ../apps/web:/app

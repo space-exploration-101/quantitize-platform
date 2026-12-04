@@ -58,6 +58,9 @@ KPTS 的 `PT_EVAL_DEVICE` 和 `KPTS_ORT_PROVIDER` 是进程环境变量，不是
 
 正式入口是 `deploy/docker-compose.yml`。API 用已构建的 `quantitize-platform-api:latest`（`--build` 只重建 Web，不会再解压 8.7G 环境包）。Web 通过 Compose 服务名 `http://quantitize-api:8000` 访问 API。
 
+如果归档 API 镜像缺少 `CUDAExecutionProvider`，或完整模型的 CUDA 校准失败，
+可在 `deploy/.env` 中设 `QUANTIZE_CALIBRATION_PROVIDER=cpu`。PT 评测由 PyTorch 使用 GPU。
+
 启动前必须把 `GPU_DEVICE_ID` 设置为管理员分配的单卡 UUID、卡号或 MIG UUID；不再向容器暴露全部 GPU。推荐使用 UUID，避免设备序号变化：
 
 ```bash
