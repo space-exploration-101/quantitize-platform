@@ -24,7 +24,7 @@ from job_config import JobConfig  # noqa: E402
 from shared_datasets import load_registry  # noqa: E402
 from eval_common import split_error_assignments  # noqa: E402
 
-EVAL_NAMES = ("pt_eval", "onnx_fp16_eval", "onnx_eval", "fpga_input_roundtrip_eval", "fpga_eval")
+EVAL_NAMES = ("pt_eval", "onnx_fp32_eval", "onnx_fp16_eval", "onnx_eval", "fpga_input_roundtrip_eval", "fpga_eval")
 CASE_SUBDIRS = ("error_cases", "success_cases", "kpts_visualizations")
 _SAFE_FILENAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$")
 _IMAGE_MIME = {
@@ -212,13 +212,21 @@ def metrics_payload(cfg: JobConfig) -> dict[str, Any]:
         roundtrip_name = "fpga_eval"
         roundtrip_summary = load_summary(roundtrip_name)
 
+    stage_names = [("pt_eval", "PT FP32")]
+    if cfg.fp32_baseline or (cfg.results_dir / "onnx_fp32_eval" / "summary.json").is_file():
+        stage_names.append(("onnx_fp32_eval", "FP32 ONNX"))
+    stage_names.extend([
+        ("onnx_fp16_eval", "FP16 ONNX"),
+        ("onnx_eval", "量化 ONNX"),
+        (roundtrip_name, "软件输入回环"),
+    ])
     stages=[]
-    for key,label in [("pt_eval","A · PT FP32"),("onnx_fp16_eval","B · FP16 ONNX"),("onnx_eval","C · 量化 ONNX"),(roundtrip_name,"D · 软件输入回环")]:
+    for letter, (key, title) in zip("ABCDE", stage_names):
         summary=load_summary(key)
         cases=[]
         if summary and summary.get("evaluation_profile")=="kpts_pixel_v1":
             cases=[{"image":p.name,"overlay":p.name} for p in sorted((cfg.results_dir/key/"kpts_visualizations").glob("*.png")) if p.is_file()]
-        stages.append({"name":key,"label":label,"summary":summary,"cases":cases,"diagnostics":detection_diagnostics(cfg,key,summary)})
+        stages.append({"name":key,"label":f"{letter} · {title}","summary":summary,"cases":cases,"diagnostics":detection_diagnostics(cfg,key,summary)})
     return {
         "task_id": cfg.job_id,
         "display_name": cfg.display_name,

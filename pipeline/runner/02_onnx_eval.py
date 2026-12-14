@@ -80,13 +80,13 @@ def load_eval_batch(
     return batch, meta
 
 
-def resolve_eval_model(cfg: JobConfig, model_path: Path | None) -> Path:
+def resolve_eval_model(cfg: JobConfig, model_path: Path | None, model_role: str = "quantized") -> Path:
     if model_path is not None:
         return model_path
-    quantized = cfg.quantized_onnx()
-    if quantized.is_file():
-        return quantized
-    raise FileNotFoundError(f"未找到量化 ONNX: {quantized}")
+    model = {"fp32": cfg.fp32_onnx, "fp16": cfg.fp16_onnx, "quantized": cfg.quantized_onnx}[model_role]()
+    if model.is_file():
+        return model
+    raise FileNotFoundError(f"未找到 {model_role} ONNX: {model}")
 
 
 def run_onnx_eval(
@@ -97,10 +97,12 @@ def run_onnx_eval(
     batch_size: int = DEFAULT_BATCH_SIZE,
     model_role: str = "quantized",
 ) -> int:
-    model_path = resolve_eval_model(cfg, model_path)
+    model_path = resolve_eval_model(cfg, model_path, model_role)
     if cfg.evaluation_contract is not None:
         from kpts_onnx_eval import run_kpts_onnx_eval
         return run_kpts_onnx_eval(cfg,model_path,input_mode,model_role=model_role,batch_size=batch_size)
+    if model_role == "fp32":
+        raise ValueError("FP32 ONNX 基线需要 KPTS 评测合同")
     if not model_path.is_file():
         print(f"错误: 模型不存在 {model_path}", file=sys.stderr)
         return 1
@@ -201,12 +203,12 @@ def run_onnx_eval(
 def main() -> int:
     parser = argparse.ArgumentParser(description="ONNX 多图评估")
     parser.add_argument("--job-dir", required=True, type=Path)
-    parser.add_argument("--model-role", choices=("fp16", "quantized"), default="quantized")
+    parser.add_argument("--model-role", choices=("fp32", "fp16", "quantized"), default="quantized")
     parser.add_argument(
         "--model",
         type=Path,
         default=None,
-        help="量化 ONNX；默认 {workspace}/{onnx_name}.onnx",
+        help="ONNX 路径；默认从工作目录按模型阶段选取",
     )
     parser.add_argument(
         "--input-mode",

@@ -80,6 +80,16 @@ class RoundtripIntegrationTests(unittest.TestCase):
             response = TestClient(web_app.app).get("/tasks/test/metrics")
         self.assertIn("/results/fpga_eval/error_cases/case.png", response.text)
 
+    def test_fp32_results_appear_between_pt_and_fp16_only_for_new_tasks(self):
+        self.assertNotIn("onnx_fp32_eval", [row["name"] for row in artifacts.metrics_payload(self.cfg)["stages"]])
+        self.cfg.fp32_baseline = True
+        self.summary("onnx_fp32_eval", 1)
+        stages = artifacts.metrics_payload(self.cfg)["stages"]
+        self.assertEqual([row["name"] for row in stages[:3]], ["pt_eval", "onnx_fp32_eval", "onnx_fp16_eval"])
+        self.assertEqual(
+            artifacts.evaluation_data_response(self.cfg, "onnx_fp32_eval", "summary.json").status_code, 200
+        )
+
     def test_web_forwards_selected_onnx_device_for_both_create_forms(self):
         client = TestClient(web_app.app)
         for path, data, field in (

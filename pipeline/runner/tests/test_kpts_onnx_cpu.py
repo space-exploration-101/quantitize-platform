@@ -63,11 +63,12 @@ class KptsOnnxCpuTests(unittest.TestCase):
             write_json(pt / "summary.json", {"evaluation_contract": contract})
             write_json(pt / "predictions_and_ground_truth.json",
                        [{"image": image.name, "keypoint_records": pt_points}])
-            fp16, quant = Path(tmp) / "fp16.onnx", Path(tmp) / "quant.onnx"
+            fp32, fp16, quant = cfg.fp32_onnx(), cfg.fp16_onnx(), cfg.quantized_onnx()
+            write_pose_model(fp32, TensorProto.FLOAT, 130)
             write_pose_model(fp16, TensorProto.FLOAT16, 128)
             write_pose_model(quant, TensorProto.FLOAT, 132)
             write_json(cfg.results_dir / "model_artifacts.json", {
-                "source_pt_sha256": sha256(cfg.model_pt), "fp16": sha256(fp16),
+                "source_pt_sha256": sha256(cfg.model_pt), "fp32": sha256(fp32), "fp16": sha256(fp16),
                 "quantized": sha256(quant),
             })
             side = cfg.fpga_test_pack_dir / "side_view" / image.name
@@ -82,7 +83,8 @@ class KptsOnnxCpuTests(unittest.TestCase):
             }])
 
             for model, mode, role, stage, reference, drift in [
-                (fp16, "direct", "fp16", "onnx_fp16_eval", "pt_eval", 0),
+                (fp32, "direct", "fp32", "onnx_fp32_eval", "pt_eval", 1),
+                (fp16, "direct", "fp16", "onnx_fp16_eval", "onnx_fp32_eval", 1),
                 (quant, "direct", "quantized", "onnx_eval", "onnx_fp16_eval", 2),
                 (quant, "fpga_side_view", "quantized", "fpga_input_roundtrip_eval", "onnx_eval", 0),
             ]:
@@ -95,3 +97,6 @@ class KptsOnnxCpuTests(unittest.TestCase):
                     self.assertAlmostEqual(report["coordinate_drift_l2"]["mean_px"], drift)
                     self.assertEqual(summary["acceptance"]["hardware"], "not_tested")
                     self.assertTrue((stage_dir / "kpts_visualizations" / image.name).is_file())
+            with self.assertRaisesRegex(ValueError, "FP32 ONNX"):
+                from kpts_onnx_eval import model_session
+                model_session(fp16, contract, model_role="fp32")

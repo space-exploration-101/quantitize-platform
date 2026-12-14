@@ -22,6 +22,12 @@ PIPELINE_STEPS: List[str] = [
 ]
 
 
+def pipeline_steps(fp32_baseline: bool) -> List[str]:
+    if fp32_baseline:
+        return [PIPELINE_STEPS[0], "onnx_fp32_eval", *PIPELINE_STEPS[1:]]
+    return list(PIPELINE_STEPS)
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 

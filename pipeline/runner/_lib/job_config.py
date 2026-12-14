@@ -53,6 +53,7 @@ class JobConfig:
     use_scratch: bool = False
     evaluation_contract: Optional[dict] = None
     onnx_device: Optional[str] = None
+    fp32_baseline: bool = False
 
     def __post_init__(self) -> None:
         if self.onnx_device not in (None, "cpu", "cuda"):
@@ -94,6 +95,7 @@ class JobConfig:
             use_scratch=bool(data.get("use_scratch", False)),
             evaluation_contract=data.get("evaluation_contract"),
             onnx_device=data.get("onnx_device"),
+            fp32_baseline=bool(data.get("fp32_baseline", False)),
         )
 
     @classmethod
@@ -221,6 +223,9 @@ class JobConfig:
     @property
     def input_validation_path(self) -> Path:
         return self.job_root / "input_validation.json"
+
+    def fp32_onnx(self) -> Path:
+        return self.workspace_dir / f"{self.onnx_name}_fp32.onnx"
 
     def fp16_onnx(self) -> Path:
         return self.workspace_dir / f"{self.onnx_name}_fp16.onnx"

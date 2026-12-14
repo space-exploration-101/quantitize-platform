@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""8 步流水线编排核心（subprocess 调引擎脚本，路径见 script_registry）。"""
+"""流水线编排核心（subprocess 调引擎脚本，路径见 script_registry）。"""
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -50,6 +51,46 @@ def step_pt_eval(cfg: JobConfig, manifest: dict) -> None:
     set_step_status(manifest, "pt_eval", "completed")
 
 
+def _record_model_artifacts(cfg: JobConfig, **models: Path) -> None:
+    from kpts_pt_eval import sha256, write_json
+
+    path = cfg.results_dir / "model_artifacts.json"
+    records = json.loads(path.read_text()) if path.is_file() else {}
+    source_hash = sha256(cfg.model_pt)
+    if records.get("source_pt_sha256", source_hash) != source_hash:
+        raise RuntimeError("保存的 ONNX 来源与当前 PT 不一致")
+    records.update(source_pt_sha256=source_hash, **{role: sha256(model) for role, model in models.items()})
+    partial = path.with_suffix(".json.partial")
+    write_json(partial, records)
+    partial.replace(path)
+
+
+def step_fp32_onnx_eval(cfg: JobConfig, manifest: dict) -> None:
+    step = "onnx_fp32_eval"
+    set_step_status(manifest, step, "running")
+    save_manifest(cfg.manifest_path, manifest)
+    model = cfg.fp32_onnx()
+    result = run_script(
+        engine_script(EngineScripts.QUANTIZE),
+        [str(cfg.workspace_dir), cfg.onnx_name, str(cfg.model_pt),
+         "--preprocess-mode", cfg.preprocess_mode, "--export-fp32-only"],
+        log_path=_log(cfg, "onnx_fp32_export"),
+    )
+    if result.returncode != 0:
+        set_step_status(manifest, step, "failed", message=result.stderr[-2000:] if result.stderr else "")
+        raise RuntimeError(f"FP32 ONNX 导出失败: exit {result.returncode}")
+    _record_model_artifacts(cfg, fp32=model)
+    result = run_script(
+        platform_script(PlatformScripts.ONNX_EVAL),
+        ["--job-dir", str(cfg.job_root), "--model", str(model), "--model-role", "fp32"],
+        log_path=_log(cfg, step),
+    )
+    if result.returncode != 0:
+        set_step_status(manifest, step, "failed", message=result.stderr[-2000:] if result.stderr else "")
+        raise RuntimeError(f"FP32 ONNX 评测失败: exit {result.returncode}")
+    set_step_status(manifest, step, "completed")
+
+
 def step_quantize(cfg: JobConfig, manifest: dict) -> None:
     set_step_status(manifest, "quantize", "running")
     script = engine_script(EngineScripts.QUANTIZE)
@@ -73,9 +114,7 @@ def step_quantize(cfg: JobConfig, manifest: dict) -> None:
         set_step_status(manifest, "quantize", "failed", message=r.stderr[-2000:] if r.stderr else "")
         raise RuntimeError(f"quantize 失败: exit {r.returncode}")
     if cfg.evaluation_contract is not None:
-        from kpts_pt_eval import sha256, write_json
-        write_json(cfg.results_dir/"model_artifacts.json",{"source_pt_sha256":sha256(cfg.model_pt),
-                   "fp16":sha256(cfg.fp16_onnx()),"quantized":sha256(cfg.quantized_onnx())})
+        _record_model_artifacts(cfg, fp16=cfg.fp16_onnx(), quantized=cfg.quantized_onnx())
     set_step_status(manifest, "quantize", "completed", extra={"output_onnx": str(cfg.output_onnx())})
 
 
@@ -216,17 +255,18 @@ def run_full_pipeline(cfg: JobConfig) -> None:
         ("merge_bin", lambda: step_merge_bin(cfg, manifest)),
         ("bundle", lambda: step_bundle(cfg, manifest)),
     ]
+    if cfg.fp32_baseline:
+        ordered.insert(1, ("onnx_fp32_eval", lambda: step_fp32_onnx_eval(cfg, manifest)))
 
     try:
         if cfg.evaluation_contract is not None:
             from kpts_contract import require_full_scope
             from kpts_metrics import canonical_sha256
-            import json
             try:
                 require_full_scope(cfg)
             except ValueError as error:
                 raise RuntimeError(str(error)) from error
-            for stage in ["pt_eval","onnx_fp16_eval","onnx_eval","fpga_input_roundtrip_eval"]:
+            for stage in ("pt_eval", "onnx_fp32_eval", "onnx_fp16_eval", "onnx_eval", "fpga_input_roundtrip_eval"):
                 path=cfg.results_dir/stage/"summary.json"
                 if path.exists():
                     summary=json.loads(path.read_text())

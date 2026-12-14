@@ -75,7 +75,7 @@ def main() -> int:
             "见 WEB_DESIGN.md §6.2。\n"
             "不含 input/model.pt、共享标定/测试集原始图、fpga_test_pack/。\n"
             f"\n成果 workspace ONNX 仅含 `{cfg.onnx_name}_output.onnx`（主推理模型）。\n"
-            f"不含：`{cfg.onnx_name}.onnx`、`*_fp16*.onnx`（量化中间文件，仍在任务 workspace/ 内）。\n"
+            f"不含：`{cfg.onnx_name}.onnx`、`*_fp32.onnx`、`*_fp16*.onnx`（评测和量化过程使用的模型）。\n"
             + (
                 "\n含 `workspace/renamed_weights_bin/` 每层 01_rename wt + 03_rename bn，"
                 "及 `workspace/all_bin/` 合并权重。\n"

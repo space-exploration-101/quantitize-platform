@@ -186,9 +186,9 @@ class KptsPlatformTests(unittest.TestCase):
                 calls.append(name if not kwargs else kwargs['input_mode'])
                 manifest.setdefault('steps',{}).setdefault(name,{})['status']='completed'
             return run
-        with patch.multiple(runner,**{name:step(name) for name in ['step_pt_eval','step_quantize','step_onnx_eval','step_fpga_test_pack','step_generate_bin','step_merge_bin','step_bundle']}):
+        with patch.multiple(runner,**{name:step(name) for name in ['step_pt_eval','step_fp32_onnx_eval','step_quantize','step_onnx_eval','step_fpga_test_pack','step_generate_bin','step_merge_bin','step_bundle']}):
             runner.run_full_pipeline(self.cfg)
-        self.assertEqual(calls,['step_pt_eval','step_quantize','direct','step_fpga_test_pack','fpga_side_view','step_generate_bin','step_merge_bin','step_bundle'])
+        self.assertEqual(calls,['step_pt_eval','step_fp32_onnx_eval','step_quantize','direct','step_fpga_test_pack','fpga_side_view','step_generate_bin','step_merge_bin','step_bundle'])
         self.assertEqual(load_manifest(self.cfg.manifest_path)['status'],'completed')
 
     def test_shared_creation_freezes_metadata_and_manifest(self):

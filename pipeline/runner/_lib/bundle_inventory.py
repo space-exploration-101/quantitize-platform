@@ -54,7 +54,7 @@ def workspace_file_in_bundle(rel: str, onnx_name: str, *, slim: bool) -> bool:
     name = Path(rel).name
     if name == f"{onnx_name}.onnx":
         return False
-    if name.endswith("_fp16.onnx") or name.endswith("_fp16_output.onnx"):
+    if name.endswith(("_fp32.onnx", "_fp16.onnx", "_fp16_output.onnx")):
         return False
     if slim:
         # 精简包：排除 generate_bin 原始层 bin，保留 01/03 rename 后的每层 wt/bn 与 all_bin

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""步骤 ⑧ 入口：8 步全流程编排。"""
+"""全流程编排入口。"""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from runner_core import run_full_pipeline  # noqa: E402
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="量化 Web 平台 — 8 步流水线")
+    parser = argparse.ArgumentParser(description="量化 Web 平台 — 完整流水线")
     parser.add_argument("--job-dir", required=True, type=Path, help="jobs/{job_id} 目录")
     parser.add_argument("--onnx-name", default=None, help="覆盖 job_config 中的 onnx_name")
     args = parser.parse_args()

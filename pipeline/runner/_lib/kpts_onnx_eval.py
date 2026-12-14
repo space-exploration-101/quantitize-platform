@@ -1,4 +1,4 @@
-"""KPTS evaluation for FP16, quantized ONNX and software input roundtrip."""
+"""KPTS evaluation for FP32, FP16, quantized ONNX and software input roundtrip."""
 from __future__ import annotations
 import ast
 import csv
@@ -27,18 +27,24 @@ def decode_pose_detections(detections,nc):
         raise ValueError('Invalid ONNX box/class output')
     return d[:,:6].tolist(),d[:,6:].reshape(-1,2,3).tolist()
 
-def model_session(path,contract,onnx_device=None):
+def model_session(path,contract,onnx_device=None,*,model_role='quantized'):
     import onnxruntime as ort
     options=ort.SessionOptions()
     options.intra_op_num_threads=max(1,int(os.environ.get('KPTS_ORT_THREADS','8')))
     provider=ORT_PROVIDERS.get(onnx_device) or os.environ.get('KPTS_ORT_PROVIDER','CPUExecutionProvider')
     if provider not in ort.get_available_providers():raise RuntimeError('Requested ORT provider unavailable: '+provider)
-    session=create_ort_session(path,[provider],options=options,require_cuda=onnx_device=='cuda')
+    fp32_cuda = model_role == 'fp32' and provider == ORT_PROVIDERS['cuda']
+    providers = [(provider, {'use_tf32': '0'})] if fp32_cuda else [provider]
+    session=create_ort_session(path,providers,options=options,require_cuda=onnx_device=='cuda' or fp32_cuda)
+    if fp32_cuda and session.get_provider_options()[provider].get('use_tf32') != '0':
+        raise RuntimeError('FP32 ONNX baseline requires TF32 disabled on CUDA')
     inputs,outputs=session.get_inputs(),session.get_outputs()
     if len(inputs)!=1 or inputs[0].shape!=[1,1,1280,1280] or inputs[0].type not in ['tensor(float16)','tensor(float)']:
         raise ValueError('Unexpected ONNX input ABI')
     if len(outputs)!=1 or outputs[0].shape!=[1,4+contract['nc']+6,34000]:
         raise ValueError('Unexpected ONNX pose output ABI')
+    if model_role == 'fp32' and (inputs[0].type != 'tensor(float)' or outputs[0].type != 'tensor(float)'):
+        raise ValueError('FP32 ONNX baseline requires FLOAT input and output')
     meta=session.get_modelmeta().custom_metadata_map
     if ast.literal_eval(meta.get('kpt_shape','None'))!=[2,3] or normalize_names(ast.literal_eval(meta.get('names','None')),contract['nc'])!=normalize_names(contract['class_names'],contract['nc']):
         raise ValueError('ONNX keypoint/class metadata differs from frozen contract')
@@ -49,17 +55,18 @@ def run_kpts_onnx_eval(cfg,model_path,input_mode,*,model_role='quantized',batch_
     images,gt=verify_inputs(cfg);c=cfg.evaluation_contract
     side=input_mode=='fpga_side_view'
     if side and model_role!='quantized':raise ValueError('Input roundtrip requires quantized model')
-    if model_role not in ['fp16','quantized']:raise ValueError('Unknown model role')
-    stage='fpga_input_roundtrip_eval' if side else ('onnx_fp16_eval' if model_role=='fp16' else 'onnx_eval')
+    stages={'fp32':'onnx_fp32_eval','fp16':'onnx_fp16_eval','quantized':'onnx_eval'}
+    if model_role not in stages:raise ValueError('Unknown model role')
+    stage='fpga_input_roundtrip_eval' if side else stages[model_role]
     output=cfg.results_dir/stage;partial=output.with_name(output.name+'.partial')
     if output.exists() or partial.exists():raise FileExistsError('Refusing to overwrite final/partial '+stage)
     model_path=Path(model_path);model_hash=sha256(model_path)
     provenance_path=cfg.results_dir/'model_artifacts.json'
     if c.get('execution_scope')=='full_pipeline_v1' or provenance_path.exists():
         provenance=json.loads(provenance_path.read_text())
-        if provenance['source_pt_sha256']!=c['model_sha256'] or provenance[model_role]!=model_hash:
+        if provenance['source_pt_sha256']!=c['model_sha256'] or provenance.get(model_role)!=model_hash:
             raise ValueError('ONNX artifact provenance differs from frozen PT/model role')
-    session,inp,out,version=model_session(model_path,c,cfg.onnx_device)
+    session,inp,out,version=model_session(model_path,c,cfg.onnx_device,model_role=model_role)
     source_root=cfg.fpga_test_pack_dir/'side_view' if side else cfg.test_images_dir
     if side:
         actual={p.stem for p in source_root.glob('*.png')}
@@ -106,7 +113,14 @@ def run_kpts_onnx_eval(cfg,model_path,input_mode,*,model_role='quantized',batch_
              'model_role':model_role,'input_mode':input_mode,'model_artifact_sha256':model_hash,
              'metric_definitions':{'pixel_error':'matched bbox center distance, NOT keypoint error','mAP':'legacy mean(per-class precision*recall) proxy; NOT COCO/Pose mAP'},
              'acceptance':{'functional_status':'PASS','business_accuracy':'not_assessed_thresholds_pending','business_geographic_semantics':c['keypoint_semantics_status'],'hardware':'not_tested'}}
-    refs=['onnx_eval'] if side else (['pt_eval'] if model_role=='fp16' else ['onnx_fp16_eval','pt_eval'])
+    if side:
+        refs=['onnx_eval']
+    elif model_role=='fp32':
+        refs=['pt_eval']
+    elif model_role=='fp16':
+        refs=['onnx_fp32_eval','pt_eval'] if cfg.fp32_baseline else ['pt_eval']
+    else:
+        refs=['onnx_fp16_eval','pt_eval']
     drift={}
     for name in refs:
         ref=cfg.results_dir/name
@@ -128,6 +142,7 @@ def run_kpts_onnx_eval(cfg,model_path,input_mode,*,model_role='quantized',batch_
                'model_sha256':model_hash,'source_pt_sha256':c['model_sha256'],'input_manifest_sha256':c['input_manifest_sha256'],
                'evaluation_contract_sha256':canonical_sha256(c),'onnxruntime':version,'providers':session.get_providers(),
                'input_dtype':str(dtype),'model_role':model_role,'input_mode':input_mode,'stage_inputs':input_rows,
+               'cuda_tf32_disabled':model_role=='fp32' and session.get_providers()[0]==ORT_PROVIDERS['cuda'],
                'geometry':'direct: net1280 identity; roundtrip: 2000 Gray1 -> resize 1280; predictions already in net1280',
                **runtime_identity(),
                'code_sha256':{p.name:sha256(p) for p in [Path(__file__),Path(__file__).with_name('kpts_metrics.py'),Path(__file__).with_name('kpts_compare.py'),Path(__file__).with_name('kpts_contract.py')]}})

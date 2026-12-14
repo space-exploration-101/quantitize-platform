@@ -19,6 +19,7 @@ def freeze_evaluation(cfg, metadata):
         if metadata.get('label_schema')!=LEGACY:
             raise ValueError('Legacy profile requires explicit legacy label schema')
         cfg.evaluation_contract=None
+        cfg.fp32_baseline=False
         write_json(cfg.job_root/'evaluation_metadata.json',{**metadata,'model_sha256':sha256(cfg.model_pt)})
         return
     if profile!='kpts_pixel_v1' or metadata.get('label_schema')!='yolo_pose_normalized_v1':
@@ -55,6 +56,7 @@ def freeze_evaluation(cfg, metadata):
         contract['keypoint_semantics_version']=metadata['keypoint_semantics_version']
     cfg.evaluation_contract=contract
     verify_inputs(cfg)
+    cfg.fp32_baseline=True
 
 def verify_inputs(cfg):
     c=validate_contract(cfg.evaluation_contract,cfg.nc,cfg.imgsz,cfg.conf,cfg.iou,cfg.max_det)

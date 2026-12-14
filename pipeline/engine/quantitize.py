@@ -5,6 +5,8 @@ import psutil
 import gc
 import sys
 import os
+import shutil
+import tempfile
 
 # 本地 package「platform/」会遮蔽标准库；须在 torch/ultralytics 之前固定 stdlib
 import _pin_stdlib_platform  # noqa: F401, E402
@@ -760,9 +762,9 @@ def load_calibration_folder(current_folder, cali_dir=None, preprocess_mode="pass
 
     print(f"✓ 校准预处理模式: {preprocess_mode}（共 {len(calibration_image_paths)} 张）")
     return PoseCalibrationDataReader(calibration_image_paths, preprocess_mode=preprocess_mode)
-def convert_pt_to_onnx_fp16(pt_model_path, output_onnx_path, imgsz=1280, dynamic=False, opset=17, device='0'):
+def convert_pt_to_onnx(pt_model_path, output_onnx_path, imgsz=1280, dynamic=False, opset=17, device='0', *, half=True):
     """
-    将 PyTorch 模型 (*.pt) 转换为 ONNX 格式 (FP16精度)
+    将 PyTorch 模型 (*.pt) 转换为指定精度的 ONNX。
     与 export_onnx_with_gpu.py 中的 export_with_ultralytics 函数对齐
     
     Args:
@@ -777,7 +779,8 @@ def convert_pt_to_onnx_fp16(pt_model_path, output_onnx_path, imgsz=1280, dynamic
         str: 转换后的 ONNX 文件路径，如果失败返回 None
     """
     try:
-        print(f"正在将 PyTorch 模型转换为 ONNX (FP16): {pt_model_path}")
+        precision = "FP16" if half else "FP32"
+        print(f"正在将 PyTorch 模型转换为 ONNX ({precision}): {pt_model_path}")
         
         # 检查输入文件是否存在
         if not os.path.exists(pt_model_path):
@@ -804,12 +807,11 @@ def convert_pt_to_onnx_fp16(pt_model_path, output_onnx_path, imgsz=1280, dynamic
         # 使用 ultralytics YOLO 加载模型
         model = YOLO(pt_model_path)
         
-        # 导出为 ONNX 格式，使用 FP16 精度
         # 与 export_onnx_with_gpu.py 中的参数对齐
-        print(f"  导出参数: format=onnx, half=True (FP16), imgsz={imgsz}, dynamic={dynamic}, opset={opset}, device={dev}")
+        print(f"  导出参数: format=onnx, half={half}, imgsz={imgsz}, dynamic={dynamic}, opset={opset}, device={dev}")
         exported_path = model.export(
             format='onnx',
-            half=True,  # 使用 FP16 精度
+            half=half,
             opset=opset,  # ONNX opset 版本
             imgsz=imgsz,  # 输入尺寸
             dynamic=dynamic,  # 是否启用动态轴
@@ -825,7 +827,6 @@ def convert_pt_to_onnx_fp16(pt_model_path, output_onnx_path, imgsz=1280, dynamic
                 print(f"  文件已移动: {exported_path} -> {output_onnx_path}")
             except Exception:
                 # 如果 replace 失败，使用 shutil.copyfile
-                import shutil
                 shutil.copyfile(exported_path, output_onnx_path)
                 try:
                     os.remove(exported_path)
@@ -851,8 +852,10 @@ def convert_pt_to_onnx_fp16(pt_model_path, output_onnx_path, imgsz=1280, dynamic
         return None
 
 
-def validate_input_contract(model_path: str, preprocess_mode: str) -> None:
-    """量化模型 ABI 固定为 [1,1,1280,1280] FLOAT16；与网页预处理无关。"""
+def validate_input_contract(
+    model_path: str, preprocess_mode: str, *, elem_type: int = onnx.TensorProto.FLOAT16
+) -> None:
+    """校验单通道 1280 ONNX 输入与当前导出精度。"""
     model = onnx.load(model_path, load_external_data=False)
     if not model.graph.input:
         raise ValueError(f"ONNX has no graph input: {model_path}")
@@ -866,9 +869,23 @@ def validate_input_contract(model_path: str, preprocess_mode: str) -> None:
             f"ONNX input ABI mismatch for {preprocess_mode}: got={dims}, "
             f"expected=[1,1,1280,1280] (gray1, 1-channel)"
         )
-    if model.graph.input[0].type.tensor_type.elem_type != onnx.TensorProto.FLOAT16:
-        raise ValueError(f"ONNX input must be FLOAT16: {model_path}")
-    print(f"✓ ONNX input ABI: {dims}, FLOAT16, semantics=gray1, preprocess={preprocess_mode}")
+    dtype = onnx.TensorProto.DataType.Name(elem_type)
+    if model.graph.input[0].type.tensor_type.elem_type != elem_type:
+        raise ValueError(f"ONNX input must be {dtype}: {model_path}")
+    print(f"✓ ONNX input ABI: {dims}, {dtype}, semantics=gray1, preprocess={preprocess_mode}")
+
+
+def export_fp32_baseline(pt_model_path: str, output_path: str, preprocess_mode: str) -> None:
+    # Ultralytics puts its export beside the PT. Isolate this export from the
+    # input directory and the independent FP16 export.
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(output_path)) as tmp:
+        pt_copy = os.path.join(tmp, "model.pt")
+        shutil.copyfile(pt_model_path, pt_copy)
+        exported = convert_pt_to_onnx(pt_copy, os.path.join(tmp, "baseline.onnx"), half=False)
+        if exported is None:
+            raise RuntimeError("FP32 ONNX 导出失败")
+        validate_input_contract(exported, preprocess_mode, elem_type=onnx.TensorProto.FLOAT)
+        os.replace(exported, output_path)
 
 
 if __name__ == '__main__':
@@ -881,6 +898,7 @@ if __name__ == '__main__':
     parser.add_argument("model_path", help="原始 *.pt 路径")
     parser.add_argument("--cali-dir", default=None, help="校准图目录（可选）")
     parser.add_argument("--preprocess-mode", default=None, help="预处理模式（passthrough | color_to_gray）")
+    parser.add_argument("--export-fp32-only", action="store_true", help="只从原始 PT 导出 FP32 ONNX 基线")
     args = parser.parse_args()
 
     current_folder = args.folder_path
@@ -893,7 +911,13 @@ if __name__ == '__main__':
         print(f"错误: {exc}")
         sys.exit(2)
 
-    
+    if args.export_fp32_only:
+        os.makedirs(current_folder, exist_ok=True)
+        export_fp32_baseline(
+            pt_model_path, os.path.join(current_folder, f"{onnx_name}_fp32.onnx"), preprocess_mode
+        )
+        sys.exit(0)
+
     # 将 *.pt 模型转换为 *.onnx (FP16)
     # 转换后的 ONNX 文件路径
     model_path = f'{current_folder}/{onnx_name}_fp16.onnx'
@@ -904,7 +928,7 @@ if __name__ == '__main__':
         print("步骤 1: 将 PyTorch 模型转换为 ONNX (FP16)")
         print(f"{'='*70}")
         # 使用与 export_onnx_with_gpu.py 相同的默认参数
-        converted_path = convert_pt_to_onnx_fp16(
+        converted_path = convert_pt_to_onnx(
             pt_model_path, 
             model_path,
             imgsz=1280,  # 默认输入尺寸

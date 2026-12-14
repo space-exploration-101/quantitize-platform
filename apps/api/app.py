@@ -49,7 +49,7 @@ setup_pipeline_imports()
 
 from env import onnx_cuda_available  # noqa: E402
 from job_config import OUTPUT_DATA_ROOT, JobConfig  # noqa: E402
-from manifest import PIPELINE_STEPS, load_manifest, save_manifest  # noqa: E402
+from manifest import load_manifest, pipeline_steps, save_manifest  # noqa: E402
 from shared_datasets import (  # noqa: E402
     list_cali_datasets,
     list_dataset_catalog,
@@ -206,7 +206,7 @@ def get_task(task_id: str) -> dict[str, Any]:
         "onnx_device": cfg.onnx_device,
         "status": _task_status(manifest),
         "manifest": manifest,
-        "steps": list(PIPELINE_STEPS),
+        "steps": pipeline_steps(cfg.fp32_baseline),
         "busy": is_busy(),
         "current_job": current_job_id(),
         "worker_error": last_error(),

@@ -76,7 +76,7 @@ workspace/               # 量化 onnx、bin、all_bin
 fpga_test_pack/          # FPGA 侧视测包
 results/                 # pt_eval / onnx_eval / fpga_input_roundtrip_eval
 logs/<step>.log          # 全量 runner 写入
-manifest.json            # 八步状态
+manifest.json            # 流水线状态
 *_quantized_bundle.zip   # 最终交付包
 ```
 
@@ -123,7 +123,13 @@ cd /home/rs/wrs/onnxviewe/quantitize-platform
 
 ---
 
-## 4. 完整 Pipeline：八步 + 可选检校
+## 4. 完整 Pipeline
+
+新建 KPTS v1 任务在 `pt_eval` 后运行 `onnx_fp32_eval`。从同一份原始 PT 用
+`half=False` 独立导出 FP32 ONNX，按任务的 ONNX 设备选择评估同一测试集。CUDA
+阶段关闭 TF32，结果记录在 `results/onnx_fp32_eval/`。FP32 与 PT 比较，FP16
+与 FP32 和 PT 比较。FP16 仍从原始 PT 用 `half=True` 导出并作为量化输入，
+部署 ZIP 收录各阶段的精度结果及量化部署模型。
 
 编排入口：`runner_core.run_full_pipeline` ← `05_runner.py`。  
 `manifest.json` 中的步骤名如下（顺序固定）。
@@ -132,6 +138,7 @@ cd /home/rs/wrs/onnxviewe/quantitize-platform
 |---|----------|------|----|
 | 0 | （可选） | `07_validate_input.py` | runner |
 | 1 | `pt_eval` | `01_pt_eval.py` | runner |
+| 1a | `onnx_fp32_eval`（新 KPTS v1 任务） | `engine/quantitize.py --export-fp32-only` → `02_onnx_eval.py --model-role fp32` | engine + runner |
 | 2 | `quantize` | `engine/quantitize.py` | engine |
 | 3 | `onnx_eval` | `02_onnx_eval.py`（`direct`） | runner |
 | 4 | `fpga_test_pack` | `04_generate_fpga_test_pack.py` | runner |
@@ -143,6 +150,7 @@ cd /home/rs/wrs/onnxviewe/quantitize-platform
 ```text
 validate?
     → pt_eval
+    → onnx_fp32_eval（新 KPTS v1）
     → quantitize.py
     → onnx_eval (direct)
     → fpga_test_pack
@@ -335,7 +343,7 @@ $PY pipeline/verify_runner.py       # bootstrap / JobConfig / PYTHONPATH
 | `04_generate_fpga_test_pack.py` | FPGA 测包 |
 | `06_bundle.py` | 打 zip |
 | `08` / `09` / `10` | 样例 job、灌数据集、归档 |
-| `_lib/runner_core.py` | 八步编排实现 |
+| `_lib/runner_core.py` | 流水线编排实现 |
 | `_lib/job_config.py` | 目录与文件名约定 |
 | `_lib/env.py` | yolov8 子进程与环境 |
 | `_lib/manifest.py` | 步骤状态 |

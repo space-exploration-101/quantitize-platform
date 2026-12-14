@@ -20,7 +20,7 @@ setup_pipeline_imports()
 from env import onnx_cuda_available  # noqa: E402
 from input_manifest import write_input_manifest  # noqa: E402
 from job_config import JobConfig  # noqa: E402
-from manifest import load_manifest, save_manifest  # noqa: E402
+from manifest import load_manifest, pipeline_steps, save_manifest  # noqa: E402
 from preprocess import InputPreprocessMode, normalize_preprocess_mode  # noqa: E402
 from shared_datasets import apply_test_dataset_nc, attach_datasets_to_job, load_registry  # noqa: E402
 from kpts_contract import freeze_evaluation  # noqa: E402
@@ -45,6 +45,9 @@ def _init_manifest(cfg: JobConfig) -> None:
     manifest = load_manifest(cfg.manifest_path)
     manifest["job_id"] = cfg.job_id
     manifest["job_root"] = str(cfg.job_root)
+    if cfg.fp32_baseline:
+        existing = manifest["steps"]
+        manifest["steps"] = {name: existing.get(name, {"status": "pending"}) for name in pipeline_steps(True)}
     save_manifest(cfg.manifest_path, manifest)
 
 
@@ -170,6 +173,7 @@ def create_from_zip(
             data.pop("job_root", None)
             data.pop("detect_head_exclude_mode", None)
             data["evaluation_contract"] = None
+            data["fp32_baseline"] = False
             data["job_id"] = cfg.job_id
             data["display_name"] = name
             if onnx_name.strip():
