@@ -52,6 +52,11 @@ class JobConfig:
     input_semantics: str = "gray1"
     use_scratch: bool = False
     evaluation_contract: Optional[dict] = None
+    onnx_device: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if self.onnx_device not in (None, "cpu", "cuda"):
+            raise ValueError("ONNX 执行设备只支持 cpu 或 cuda")
 
     @classmethod
     def from_job_dir(cls, job_dir: Path, **overrides) -> "JobConfig":
@@ -88,6 +93,7 @@ class JobConfig:
             input_semantics="gray1",
             use_scratch=bool(data.get("use_scratch", False)),
             evaluation_contract=data.get("evaluation_contract"),
+            onnx_device=data.get("onnx_device"),
         )
 
     @classmethod

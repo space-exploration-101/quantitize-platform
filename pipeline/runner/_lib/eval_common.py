@@ -626,15 +626,15 @@ def run_python_nms_batch(
     return out
 
 
-def create_onnx_eval_session(model_path: Path):
+def create_onnx_eval_session(model_path: Path, *, onnx_device: str | None = None):
     """创建仅推理检测头的 ORT Session（优先 CUDA）。"""
-    from env import apply_gpu_runtime_env
+    from env import ORT_PROVIDERS, apply_gpu_runtime_env, create_ort_session
 
     apply_gpu_runtime_env()
-    import onnxruntime as ort
-
-    providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-    session = ort.InferenceSession(str(model_path), providers=providers)
+    providers = [ORT_PROVIDERS["cpu"]] if onnx_device == "cpu" else [
+        ORT_PROVIDERS["cuda"], ORT_PROVIDERS["cpu"]
+    ]
+    session = create_ort_session(model_path, providers, require_cuda=onnx_device == "cuda")
     input_name = session.get_inputs()[0].name
     output_name = session.get_outputs()[0].name
     input_shape = session.get_inputs()[0].shape

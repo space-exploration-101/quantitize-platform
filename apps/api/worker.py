@@ -118,6 +118,8 @@ def start_pipeline(job_dir: Path) -> Optional[dict[str, Any]]:
             r = run_script(runner, ["--job-dir", str(job_dir)])
             if r.returncode != 0:
                 error = (r.stderr or r.stdout or "")[-2000:]
+                if load_manifest(job_dir / "manifest.json").get("status") == "running":
+                    _set_job_status(job_dir, "failed", error=error)
                 _set_runtime_state(status="failed", job_id=job_dir.name, error=error, gpu=gpu)
         except Exception as e:
             error = str(e)

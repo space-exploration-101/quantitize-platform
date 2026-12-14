@@ -52,14 +52,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml config --quie
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d --no-build --pull never
 ```
 
-KPTS 的 `PT_EVAL_DEVICE` 和 `KPTS_ORT_PROVIDER` 是进程环境变量，不是该 Compose 的插值变量。
-隔离 CPU 测试可分别设为 `cpu` 和 `CPUExecutionProvider`。镜像身份由运行环境提供
-`KPTS_RUNTIME_IMAGE_ID`，或在部署时生成与当前容器匹配的本地身份文件，勿复制旧容器的文件。
-
-正式入口是 `deploy/docker-compose.yml`。API 用已构建的 `quantitize-platform-api:latest`（`--build` 只重建 Web，不会再解压 8.7G 环境包）。Web 通过 Compose 服务名 `http://quantitize-api:8000` 访问 API。
-
-如果归档 API 镜像缺少 `CUDAExecutionProvider`，或完整模型的 CUDA 校准失败，
-可在 `deploy/.env` 中设 `QUANTIZE_CALIBRATION_PROVIDER=cpu`。PT 评测由 PyTorch 使用 GPU。
+Compose 默认使用 API 镜像 `quantitize-platform-api:latest`（`--build` 只重建 Web）。Web 通过服务名 `http://quantitize-api:8000` 访问 API。
 
 启动前必须把 `GPU_DEVICE_ID` 设置为管理员分配的单卡 UUID、卡号或 MIG UUID；不再向容器暴露全部 GPU。推荐使用 UUID，避免设备序号变化：
 
@@ -88,6 +81,30 @@ export GPU_READY_POLL_SECONDS=15
 仅排查前端、不连后端时才设 `WEB_DEMO_MODE=1`，或用 `docker-compose.web.yml` 单启 Web。
 
 换端口示例：`PORT=8090 API_PORT=8001 docker compose -f deploy/docker-compose.yml up -d`
+
+## 按任务选择 ONNX CPU 或 GPU
+
+网页「新建量化任务」中的设备选项适用于标定推理、ONNX 评测和软件回环。默认 CPU。PT 评测仍由 PyTorch 使用 GPU。选择随任务保存，重试沿用原选择。换设备比较时新建任务，保留两份结果。
+
+用已恢复的 API 镜像构建 CUDA 12 版。Dockerfile 校验预编译 wheel 的 SHA-256，使用 ORT GPU 1.29.0 的原生 CUDA 内核和原 1.24.3 Python 量化模块，并禁用 PTX JIT。
+
+```bash
+docker build -f deploy/Dockerfile.api-cuda -t quantitize-platform-api:ort-cuda12 .
+```
+
+离线环境已导入并核验同版本、同 CUDA 12 构建的 ORT 镜像时，可用 `--build-arg CUDA_RUNTIME_IMAGE=<镜像标签>` 复用运行时层。构建仍从 `BASE_IMAGE` 安装原量化模块。
+
+在本机 `deploy/.env` 设置 `QUANTITIZE_API_IMAGE=quantitize-platform-api:ort-cuda12`。确认 worker 空闲后更新服务。网页和 API 都应使用当前工作区源码。
+
+```bash
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml config --quiet
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d --no-build --pull never
+curl -fsS http://127.0.0.1:8000/api/worker
+```
+
+当 `onnx_cuda_available` 为 `true` 时网页启用 GPU 选项。CUDA 会话初始化失败会使 GPU 任务报错，可新建 CPU 任务。若需要整个服务回到原运行时，将 `QUANTITIZE_API_IMAGE` 改回 `quantitize-platform-api:latest` 并重新应用 Compose。
+
+API 可在两种任务创建表单中传 `onnx_device=cpu` 或 `onnx_device=cuda`。旧任务和省略该字段的 API 调用沿用原环境设置，包括 `QUANTIZE_CALIBRATION_PROVIDER` 和 KPTS 的 `KPTS_ORT_PROVIDER`。镜像身份可通过 `KPTS_RUNTIME_IMAGE_ID` 注入运行记录。
 
 ## 查看日志
 

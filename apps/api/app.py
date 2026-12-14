@@ -32,6 +32,7 @@ from apps.api.create_task import (
     create_from_shared,
     create_from_zip,
     read_upload,
+    validate_task_onnx_device,
 )
 from apps.api.gpu_readiness import probe_gpu
 from apps.api.worker import (
@@ -46,6 +47,7 @@ from apps.api.worker import (
 
 setup_pipeline_imports()
 
+from env import onnx_cuda_available  # noqa: E402
 from job_config import OUTPUT_DATA_ROOT, JobConfig  # noqa: E402
 from manifest import PIPELINE_STEPS, load_manifest, save_manifest  # noqa: E402
 from shared_datasets import (  # noqa: E402
@@ -147,6 +149,7 @@ def worker_state() -> dict[str, Any]:
         "current_job": current_job_id(),
         "last_error": last_error(),
         "gpu_readiness": last_gpu_readiness(),
+        "onnx_cuda_available": onnx_cuda_available(),
     }
 
 
@@ -200,6 +203,7 @@ def get_task(task_id: str) -> dict[str, Any]:
         "display_name": cfg.display_name,
         "onnx_name": cfg.onnx_name,
         "preprocess_mode": cfg.preprocess_mode,
+        "onnx_device": cfg.onnx_device,
         "status": _task_status(manifest),
         "manifest": manifest,
         "steps": list(PIPELINE_STEPS),
@@ -220,6 +224,7 @@ async def create_task_zip(
     display_name: str = Form(""),
     onnx_name: str = Form(""),
     preprocess_mode: str = Form(DEFAULT_PREPROCESS),
+    onnx_device: Optional[str] = Form(None),
     archive: Optional[UploadFile] = File(None),
     zip_file: Optional[UploadFile] = File(None),
 ):
@@ -232,6 +237,7 @@ async def create_task_zip(
         onnx_name=onnx_name,
         preprocess_mode=preprocess_mode,
         content=content,
+        onnx_device=onnx_device,
     )
     return JSONResponse(payload, status_code=status)
 
@@ -241,6 +247,7 @@ async def create_task_shared(
     display_name: str = Form(""),
     onnx_name: str = Form(""),
     preprocess_mode: str = Form(DEFAULT_PREPROCESS),
+    onnx_device: Optional[str] = Form(None),
     cali_dataset_id: str = Form(...),
     test_dataset_id: str = Form(...),
     imgsz: int = Form(1280),
@@ -258,6 +265,7 @@ async def create_task_shared(
         display_name=display_name,
         onnx_name=onnx_name,
         preprocess_mode=preprocess_mode,
+        onnx_device=onnx_device,
         cali_dataset_id=cali_dataset_id,
         test_dataset_id=test_dataset_id,
         imgsz=imgsz,
@@ -318,6 +326,7 @@ def start_task(task_id: str) -> dict[str, Any]:
     cfg = JobConfig.from_job_dir(_job_dir(task_id))
     if not cfg.model_pt.is_file():
         raise HTTPException(status_code=400, detail="缺少 model.pt")
+    validate_task_onnx_device(cfg.onnx_device)
     result = start_pipeline(cfg.job_root)
     if result is None:
         raise HTTPException(status_code=409, detail="无法启动")

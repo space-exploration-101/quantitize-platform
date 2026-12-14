@@ -129,7 +129,9 @@ def run_onnx_eval(
 
     batch_size = max(1, batch_size)
     ensure_nms_imported()
-    session, input_name, output_name, max_ort_batch = create_onnx_eval_session(model_path)
+    session, input_name, output_name, max_ort_batch = create_onnx_eval_session(
+        model_path, onnx_device=cfg.onnx_device
+    )
 
     # CUDA 预热，避免首张图统计失真
     warmup = np.zeros((1, cfg.input_channels, ev.imgsz, ev.imgsz), dtype=np.float16)

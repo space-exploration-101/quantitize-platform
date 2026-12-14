@@ -21,7 +21,7 @@ if str(_ENGINE_DIR) not in sys.path:
 
 from script_registry import EngineScripts, PlatformScripts, engine_script, platform_script  # noqa: E402
 
-from env import run_script  # noqa: E402
+from env import onnx_cuda_available, run_script  # noqa: E402
 from input_manifest import write_input_manifest  # noqa: E402
 from job_config import JobConfig  # noqa: E402
 from manifest import load_manifest, save_manifest, set_step_status  # noqa: E402
@@ -62,7 +62,13 @@ def step_quantize(cfg: JobConfig, manifest: dict) -> None:
         "--preprocess-mode",
         cfg.preprocess_mode,
     ]
-    r = run_script(script, args, log_path=_log(cfg, "quantize"))
+    env_overrides = None
+    if cfg.onnx_device is not None:
+        env_overrides = {
+            "QUANTIZE_CALIBRATION_PROVIDER": cfg.onnx_device,
+            "QUANTITIZE_REQUIRE_CUDA_ORT": "1" if cfg.onnx_device == "cuda" else "0",
+        }
+    r = run_script(script, args, log_path=_log(cfg, "quantize"), env_overrides=env_overrides)
     if r.returncode != 0:
         set_step_status(manifest, "quantize", "failed", message=r.stderr[-2000:] if r.stderr else "")
         raise RuntimeError(f"quantize 失败: exit {r.returncode}")
@@ -182,13 +188,19 @@ def _step_completed(manifest: dict, step: str) -> bool:
 
 
 def run_full_pipeline(cfg: JobConfig) -> None:
+    manifest = load_manifest(cfg.manifest_path)
+    if manifest.get("onnx_device", cfg.onnx_device) != cfg.onnx_device:
+        raise RuntimeError("不能在同一任务中更改 ONNX 执行设备，请创建新任务")
+    if cfg.onnx_device == "cuda" and not onnx_cuda_available():
+        raise RuntimeError("当前 API 镜像不支持 ONNX CUDA 任务")
     scratch = ensure_scratch_ready(cfg)
     cfg.ensure_layout()
     cfg.save()
     write_input_manifest(cfg)
-    manifest = load_manifest(cfg.manifest_path)
     manifest["display_name"] = cfg.display_name
     manifest["job_id"] = cfg.job_id
+    if cfg.onnx_device is not None:
+        manifest["onnx_device"] = cfg.onnx_device
     manifest["status"] = "running"
     manifest["scratch"] = scratch
     manifest.pop("error", None)

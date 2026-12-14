@@ -10,7 +10,7 @@ name: quantitize-platform
 
 services:
   quantitize-api:
-    image: quantitize-platform-api:latest
+    image: ${QUANTITIZE_API_IMAGE:-quantitize-platform-api:latest}
     container_name: quantitize-platform-api
     ports:
       - "${API_PORT:-8000}:8000"

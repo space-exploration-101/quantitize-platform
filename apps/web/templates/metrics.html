@@ -6,6 +6,7 @@
 {% block content %}
 <h1>精度对比 — {{ cfg.display_name }}</h1>
 <p>预处理模式: <strong>{{ preprocess_mode_label }}</strong> · 各阶段实际设备、精度和依赖版本见运行元数据。</p>
+{% if onnx_device %}<p>ONNX 校准与评测设备 <strong>{{ "GPU（CUDA）" if onnx_device == "cuda" else "CPU" }}</strong></p>{% endif %}
 {% include "kpts_metrics.html" %}
 <details class="metric-reference">
   <summary>指标计算说明（也可直接展开阅读）</summary>

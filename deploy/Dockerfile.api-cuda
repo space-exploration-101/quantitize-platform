@@ -1,0 +1,28 @@
+# Build on top of the restored API image with its original Python quantizer.
+ARG BASE_IMAGE=quantitize-platform-api:latest
+ARG CUDA_RUNTIME_IMAGE=downloaded-runtime
+FROM ${BASE_IMAGE} AS base
+
+FROM base AS downloaded-runtime
+USER root
+RUN /opt/ywang/yolo-runtime/bin/python -c 'from importlib.metadata import version; assert version("onnxruntime") == "1.24.3"' \
+    && /opt/ywang/yolo-runtime/bin/python -m pip uninstall -y onnxruntime \
+    && printf '%s\n' 'onnxruntime-gpu==1.29.0 --hash=sha256:3338e3a5ad27ca5afd93c60732fa6fde308971cf424517817f3138fa7c5fcdb9' \
+        | /opt/ywang/yolo-runtime/bin/python -m pip install --no-cache-dir --no-deps --require-hashes \
+            --index-url https://aiinfra.pkgs.visualstudio.com/PublicPackages/_packaging/onnxruntime-cuda-12/pypi/simple/ -r /dev/stdin \
+    && printf '%s\n' /opt/ywang/yolo-runtime/lib/python3.12/site-packages/nvidia/*/lib \
+        > /etc/ld.so.conf.d/quantitize-cuda.conf \
+    && ldconfig
+
+FROM ${CUDA_RUNTIME_IMAGE}
+USER root
+# Keep the 1.24.3 quantizer, including the downstream ONNX opset behavior.
+RUN /opt/ywang/yolo-runtime/bin/python -c 'from importlib.metadata import version; assert version("onnxruntime-gpu") == "1.29.0"' \
+    && rm -r /opt/ywang/yolo-runtime/lib/python3.12/site-packages/onnxruntime/quantization
+COPY --from=base /opt/ywang/yolo-runtime/lib/python3.12/site-packages/onnxruntime/quantization/ /opt/ywang/yolo-runtime/lib/python3.12/site-packages/onnxruntime/quantization/
+COPY apps/api/ apps/api/
+COPY pipeline/ pipeline/
+COPY patches/ patches/
+
+ENV QUANTITIZE_GPU_ORT=1 \
+    CUDA_DISABLE_PTX_JIT=1

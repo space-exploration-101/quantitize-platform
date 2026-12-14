@@ -17,6 +17,7 @@ from apps.api._paths import setup_pipeline_imports
 
 setup_pipeline_imports()
 
+from env import onnx_cuda_available  # noqa: E402
 from input_manifest import write_input_manifest  # noqa: E402
 from job_config import JobConfig  # noqa: E402
 from manifest import load_manifest, save_manifest  # noqa: E402
@@ -31,6 +32,13 @@ DEFAULT_PREPROCESS = InputPreprocessMode.PASSTHROUGH.value
 
 def _http_400(detail: str) -> HTTPException:
     return HTTPException(status_code=400, detail=detail)
+
+
+def validate_task_onnx_device(device: Optional[str]) -> None:
+    if device not in (None, "cpu", "cuda"):
+        raise _http_400("ONNX 执行设备只支持 cpu 或 cuda")
+    if device == "cuda" and not onnx_cuda_available():
+        raise _http_400("当前 API 镜像未启用 ONNX CUDA，请选择 CPU")
 
 
 def _init_manifest(cfg: JobConfig) -> None:
@@ -107,7 +115,9 @@ def create_from_zip(
     onnx_name: str,
     preprocess_mode: str,
     content: bytes,
+    onnx_device: Optional[str] = None,
 ) -> tuple[int, dict[str, Any]]:
+    validate_task_onnx_device(onnx_device)
     if len(content) > MAX_ZIP_BYTES:
         raise _http_400("zip 超过 5GB 限制")
     name = display_name.strip() or "zip_task"
@@ -120,6 +130,7 @@ def create_from_zip(
         name,
         onnx_name=oname,
         preprocess_mode=mode,
+        onnx_device=onnx_device,
         input_channels=1,
         input_semantics="gray1",
     )
@@ -164,6 +175,7 @@ def create_from_zip(
             if onnx_name.strip():
                 data["onnx_name"] = onnx_name.strip()
             data["preprocess_mode"] = mode
+            data["onnx_device"] = onnx_device
             (cfg.job_root / "job_config.json").write_text(
                 json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
             )
@@ -231,7 +243,9 @@ def create_from_shared(
     min_cali_images: Optional[int] = None,
     min_test_images: Optional[int] = None,
     nc: Optional[int] = None,
+    onnx_device: Optional[str] = None,
 ) -> tuple[int, dict[str, Any]]:
+    validate_task_onnx_device(onnx_device)
     name = display_name.strip() or "shared_task"
     cali_id = cali_dataset_id.strip()
     test_id = test_dataset_id.strip()
@@ -246,6 +260,7 @@ def create_from_shared(
     oname = onnx_name.strip() or name
     extra: dict[str, Any] = {
         "preprocess_mode": mode,
+        "onnx_device": onnx_device,
         "imgsz": imgsz,
         "cali_dataset_id": cali_id,
         "test_dataset_id": test_id,

@@ -4,6 +4,7 @@
 <meta http-equiv="refresh" content="5">
 <h1>{{ cfg.display_name }}</h1>
 <p>任务 ID: <code>{{ cfg.job_id }}</code> · 状态: <strong>{{ status }}</strong> · 预处理: <strong>{{ preprocess_mode_label }}</strong></p>
+{% if onnx_device %}<p>ONNX 校准与评测设备 <strong>{{ "GPU（CUDA）" if onnx_device == "cuda" else "CPU" }}</strong></p>{% endif %}
 {% if gpu_readiness %}
 <p>
   GPU: <strong>{{ "就绪" if gpu_readiness.get('ready') else "等待资源" }}</strong>

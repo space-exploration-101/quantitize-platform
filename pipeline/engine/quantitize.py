@@ -623,6 +623,7 @@ def quantize_static_inner(excluded_nodes_file, calibration_data_reader, model_ou
         # setter but quantize_static does not forward it, so patch only the
         # factory in this single-task process and restore it afterward.
         provider_mode = os.environ.get("QUANTIZE_CALIBRATION_PROVIDER", "cpu").strip().lower()
+        require_cuda = os.environ.get("QUANTITIZE_REQUIRE_CUDA_ORT") == "1"
         quantize_globals = quantize_static.__globals__
         original_create_calibrator = quantize_globals.get("create_calibrator")
 
@@ -632,11 +633,19 @@ def quantize_static_inner(excluded_nodes_file, calibration_data_reader, model_ou
                 calibrator.set_execution_providers(
                     ["CUDAExecutionProvider", "CPUExecutionProvider"]
                 )
-                print("✓ 量化校准 providers: CUDAExecutionProvider, CPUExecutionProvider")
+                session = calibrator.infer_session
+                providers = session.get_providers()
+                if require_cuda:
+                    if providers[0] != "CUDAExecutionProvider":
+                        raise RuntimeError("ONNX Runtime CUDA 校准初始化失败。可新建 CPU 任务重试。")
+                    session.disable_fallback()
+                print(f"✓ 量化校准 providers: {', '.join(providers)}")
                 return calibrator
 
             quantize_globals["create_calibrator"] = _create_cuda_calibrator
         else:
+            if require_cuda:
+                raise RuntimeError("当前量化模块无法启用 CUDA 校准")
             print("量化校准 provider: CPUExecutionProvider")
         try:
             quantize_static(

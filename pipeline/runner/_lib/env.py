@@ -25,6 +25,29 @@ from script_registry import (  # noqa: E402
 )
 
 YOLOV8_ENV = "yolov8"
+ORT_PROVIDERS = {"cpu": "CPUExecutionProvider", "cuda": "CUDAExecutionProvider"}
+
+
+def onnx_cuda_available() -> bool:
+    """Offer explicit CUDA tasks only in the opt-in CUDA runtime image."""
+    if os.environ.get("QUANTITIZE_GPU_ORT") != "1":
+        return False
+    try:
+        import onnxruntime as ort
+        return ORT_PROVIDERS["cuda"] in ort.get_available_providers()
+    except (ImportError, OSError):
+        return False
+
+
+def create_ort_session(model_path, providers, *, options=None, require_cuda=False):
+    import onnxruntime as ort
+
+    session = ort.InferenceSession(str(model_path), options, providers=providers)
+    if require_cuda:
+        if session.get_providers()[0] != ORT_PROVIDERS["cuda"]:
+            raise RuntimeError("ONNX Runtime CUDA 初始化失败。可新建 CPU 任务重试。")
+        session.disable_fallback()
+    return session
 
 
 def _cudnn_lib_dirs() -> List[str]:
@@ -157,11 +180,12 @@ def run_script(
     *,
     cwd: Optional[Path] = None,
     log_path: Optional[Path] = None,
+    env_overrides: Optional[dict[str, str]] = None,
 ) -> subprocess.CompletedProcess:
     """在 conda yolov8 下执行 platform 脚本（与手动评测一致）。"""
     script_path = script_path.resolve()
     cmd = get_python_cmd() + [str(script_path), *args]
-    env = augment_gpu_env(clean_pythonpath(os.environ.copy()))
+    env = augment_gpu_env(clean_pythonpath({**os.environ, **(env_overrides or {})}))
     cwd = cwd or script_path.parent
     result = subprocess.run(
         cmd,

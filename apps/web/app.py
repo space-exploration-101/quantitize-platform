@@ -209,6 +209,7 @@ async def index(request: Request):
     errors = None
     busy = False
     current_job = None
+    worker = {}
     if DEMO_MODE:
         cali, test = _demo_datasets()
     else:
@@ -230,6 +231,8 @@ async def index(request: Request):
             "test_datasets": test,
             "preprocess_modes": PREPROCESS_MODES,
             "preprocess_mode": "passthrough",
+            "onnx_device": "cpu",
+            "onnx_cuda_available": worker.get("onnx_cuda_available", False),
             "errors": errors,
             "display_name": "",
         },
@@ -327,6 +330,7 @@ async def monitor(request: Request, task_id: str):
             "status": task.get("status"),
             "has_zip": task.get("has_zip"),
             "preprocess_mode_label": task.get("preprocess_mode"),
+            "onnx_device": task.get("onnx_device"),
         },
     )
 
@@ -341,6 +345,7 @@ async def create_zip(
     display_name: str = Form(""),
     onnx_name: str = Form(""),
     preprocess_mode: str = Form("passthrough"),
+    onnx_device: str = Form("cpu"),
     zip_file: UploadFile = File(...),
 ):
     if DEMO_MODE:
@@ -351,11 +356,13 @@ async def create_zip(
         "display_name": display_name,
         "onnx_name": onnx_name,
         "preprocess_mode": preprocess_mode,
+        "onnx_device": onnx_device,
     }
     r = await _forward_create("/api/tasks", data, files)
     payload = _try_json(r)
     if r.status_code >= 400:
         cali, test = _demo_datasets()
+        worker = {}
         try:
             worker, datasets = await _worker_and_datasets()
             cali = _as_dataset_objs(datasets.get("cali", []))
@@ -374,6 +381,8 @@ async def create_zip(
                 "test_datasets": test,
                 "preprocess_modes": PREPROCESS_MODES,
                 "preprocess_mode": preprocess_mode,
+                "onnx_device": onnx_device,
+                "onnx_cuda_available": worker.get("onnx_cuda_available", False),
                 "errors": _error_items(payload),
                 "display_name": display_name,
             },
@@ -391,6 +400,7 @@ async def create_shared(
     display_name: str = Form(""),
     onnx_name: str = Form(""),
     preprocess_mode: str = Form("passthrough"),
+    onnx_device: str = Form("cpu"),
     cali_dataset_id: str = Form(...),
     test_dataset_id: str = Form(...),
     model_pt: UploadFile = File(...),
@@ -403,6 +413,7 @@ async def create_shared(
         "display_name": display_name,
         "onnx_name": onnx_name,
         "preprocess_mode": preprocess_mode,
+        "onnx_device": onnx_device,
         "cali_dataset_id": cali_dataset_id,
         "test_dataset_id": test_dataset_id,
         "imgsz": "1280",
@@ -410,6 +421,7 @@ async def create_shared(
     r = await _forward_create("/api/tasks/shared", data, files)
     payload = _try_json(r)
     if r.status_code >= 400:
+        worker = {}
         try:
             worker, datasets = await _worker_and_datasets()
             cali = _as_dataset_objs(datasets.get("cali", []))
@@ -429,6 +441,8 @@ async def create_shared(
                 "test_datasets": test,
                 "preprocess_modes": PREPROCESS_MODES,
                 "preprocess_mode": preprocess_mode,
+                "onnx_device": onnx_device,
+                "onnx_cuda_available": worker.get("onnx_cuda_available", False),
                 "errors": _error_items(payload),
                 "display_name": display_name,
             },
@@ -487,6 +501,7 @@ async def metrics_page(request: Request, task_id: str):
             "fpga_errors": data.get("fpga_errors") or empty_groups,
             "fpga_eval_name": data.get("fpga_eval_name") or "fpga_eval",
             "preprocess_mode_label": data.get("preprocess_mode") or "",
+            "onnx_device": data.get("onnx_device"),
             "eval_data": data.get("eval_data") or {},
             "stages": stages,
             "evaluation_contract": data.get("evaluation_contract"),

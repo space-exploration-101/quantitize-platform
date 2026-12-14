@@ -12,6 +12,7 @@
 *.log
 logs
 .cache
+deploy/.env
 
 # 22G runtime data stays on the host and is mounted at runtime.
 data/shared_data/**

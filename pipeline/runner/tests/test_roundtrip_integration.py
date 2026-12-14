@@ -14,7 +14,9 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "pipeline" / "runner" / "_lib"))
 
 from apps.api import artifacts
+from apps.api import create_task
 from apps.web import app as web_app
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from job_config import JobConfig
 from manifest import load_manifest
@@ -77,6 +79,60 @@ class RoundtripIntegrationTests(unittest.TestCase):
         with patch.object(web_app, "api_get_json", new=AsyncMock(return_value=payload)):
             response = TestClient(web_app.app).get("/tasks/test/metrics")
         self.assertIn("/results/fpga_eval/error_cases/case.png", response.text)
+
+    def test_web_forwards_selected_onnx_device_for_both_create_forms(self):
+        client = TestClient(web_app.app)
+        for path, data, field in (
+            ("/tasks", {}, "zip_file"),
+            ("/tasks/shared", {"cali_dataset_id": "cali", "test_dataset_id": "test"}, "model_pt"),
+        ):
+            with self.subTest(path=path), patch.object(
+                web_app, "_forward_create", new=AsyncMock(
+                    return_value=SimpleNamespace(status_code=201, json=lambda: {"task_id": "test"})
+                )
+            ) as forward:
+                response = client.post(
+                    path, data={"onnx_device": "cuda", **data},
+                    files={field: ("input", b"data")}, follow_redirects=False,
+                )
+                self.assertEqual(response.status_code, 303)
+                self.assertEqual(forward.await_args.args[1]["onnx_device"], "cuda")
+
+    def test_onnx_device_survives_job_config_reload(self):
+        self.assertIsNone(JobConfig.from_job_dir(self.root).onnx_device)
+        self.cfg.onnx_device = "cuda"
+        self.cfg.save()
+        self.assertEqual(JobConfig.from_job_dir(self.root).onnx_device, "cuda")
+
+    def test_cuda_is_rejected_without_the_cuda_image(self):
+        with patch.object(create_task, "onnx_cuda_available", return_value=False):
+            create_task.validate_task_onnx_device("cpu")
+            with self.assertRaises(HTTPException) as error:
+                create_task.validate_task_onnx_device("cuda")
+        self.assertEqual(error.exception.status_code, 400)
+
+    def test_cuda_option_availability_follows_api_capability(self):
+        for available in (False, True):
+            with self.subTest(available=available), patch.object(
+                web_app, "_worker_and_datasets", new=AsyncMock(
+                    return_value=({"onnx_cuda_available": available}, {})
+                )
+            ):
+                response = TestClient(web_app.app).get("/")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual('value="cuda" disabled' in response.text, not available)
+
+    def test_runner_picks_calibration_provider_for_each_task(self):
+        for device, provider in (("cpu", "cpu"), ("cuda", "cuda")):
+            with self.subTest(device=device), patch.object(
+                runner_core, "run_script", return_value=SimpleNamespace(returncode=0)
+            ) as execute:
+                self.cfg.onnx_device = device
+                runner_core.step_quantize(self.cfg, {})
+                self.assertEqual(
+                    execute.call_args.kwargs["env_overrides"]["QUANTIZE_CALIBRATION_PROVIDER"],
+                    provider,
+                )
 
     def test_legacy_completed_stage_resumes_without_repeating_evaluation(self):
         path = self.root / "manifest.json"

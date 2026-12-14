@@ -223,6 +223,7 @@ def metrics_payload(cfg: JobConfig) -> dict[str, Any]:
         "task_id": cfg.job_id,
         "display_name": cfg.display_name,
         "preprocess_mode": cfg.preprocess_mode,
+        "onnx_device": cfg.onnx_device,
         "pt": load_summary("pt_eval"),
         "onnx": load_summary("onnx_eval"),
         "fpga": roundtrip_summary,

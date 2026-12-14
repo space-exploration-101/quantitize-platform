@@ -16,6 +16,7 @@ from kpts_pt_eval import sha256, write_json, _overlay, runtime_identity
 from kpts_compare import compare_predictions
 from eval_common import aggregate_detection_metrics, evaluate_image_pair, match_detection_assignments, ensure_nms_imported, run_onnx_batch
 from preprocess import imread_unicode
+from env import ORT_PROVIDERS, create_ort_session
 
 def decode_pose_detections(detections,nc):
     d=np.asarray(detections,dtype=np.float64)
@@ -26,13 +27,13 @@ def decode_pose_detections(detections,nc):
         raise ValueError('Invalid ONNX box/class output')
     return d[:,:6].tolist(),d[:,6:].reshape(-1,2,3).tolist()
 
-def model_session(path,contract):
+def model_session(path,contract,onnx_device=None):
     import onnxruntime as ort
     options=ort.SessionOptions()
     options.intra_op_num_threads=max(1,int(os.environ.get('KPTS_ORT_THREADS','8')))
-    provider=os.environ.get('KPTS_ORT_PROVIDER','CPUExecutionProvider')
+    provider=ORT_PROVIDERS.get(onnx_device) or os.environ.get('KPTS_ORT_PROVIDER','CPUExecutionProvider')
     if provider not in ort.get_available_providers():raise RuntimeError('Requested ORT provider unavailable: '+provider)
-    session=ort.InferenceSession(str(path),options,providers=[provider])
+    session=create_ort_session(path,[provider],options=options,require_cuda=onnx_device=='cuda')
     inputs,outputs=session.get_inputs(),session.get_outputs()
     if len(inputs)!=1 or inputs[0].shape!=[1,1,1280,1280] or inputs[0].type not in ['tensor(float16)','tensor(float)']:
         raise ValueError('Unexpected ONNX input ABI')
@@ -58,7 +59,7 @@ def run_kpts_onnx_eval(cfg,model_path,input_mode,*,model_role='quantized',batch_
         provenance=json.loads(provenance_path.read_text())
         if provenance['source_pt_sha256']!=c['model_sha256'] or provenance[model_role]!=model_hash:
             raise ValueError('ONNX artifact provenance differs from frozen PT/model role')
-    session,inp,out,version=model_session(model_path,c)
+    session,inp,out,version=model_session(model_path,c,cfg.onnx_device)
     source_root=cfg.fpga_test_pack_dir/'side_view' if side else cfg.test_images_dir
     if side:
         actual={p.stem for p in source_root.glob('*.png')}
