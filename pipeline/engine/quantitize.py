@@ -24,8 +24,8 @@ import _load_local_onnxruntime_modules  # noqa: E402
 
 # 导入 onnxruntime 基础模块
 import onnxruntime as ort
-from onnxruntime.quantization import CalibrationDataReader
-from onnxruntime.quantization import quantize_static, QuantType, QuantFormat
+from onnxruntime.quantization import CalibrationDataReader, CalibrationMethod, QuantFormat, QuantType, quantize_static
+from onnxruntime.quantization.calibrate import TensorsData
 
 import re
 from onnx import helper
@@ -591,32 +591,35 @@ def compare_corresponding_layers(original_path, quantized_path, input_data, info
     return original_results, quantized_results
 
 
-def quantize_static_inner(excluded_nodes_file, calibration_data_reader, model_output, model_input):   
-    from onnxruntime.quantization import QuantType, QuantFormat, quantize_static
+class _EmptyMinMaxCalibrator:
+    """Supply empty activation ranges to ORT for the Conv weight-only QDQ path."""
 
-    from onnxruntime.quantization import quantize_static, QuantType, QuantFormat
+    def collect_data(self, reader):
+        if reader is not None:
+            raise ValueError("跳过 MinMax 时不应传入标定数据")
 
+    def compute_data(self):
+        return TensorsData(CalibrationMethod.MinMax, {})
+
+
+def quantize_static_inner(excluded_nodes_file, calibration_data_reader, model_output, model_input):
     # 姿态模型需要排除的关键节点 (根据网络结构调整)
     with open(excluded_nodes_file, 'r') as f:
         excluded_nodes = f.read().splitlines()
     # excluded_nodes += ['/model.4/m.5/cv2/conv/Conv']
     # import ipdb;ipdb.set_trace()
     extra_options = {
-        'CalibrateMethod': 'Entropy',
         'num_bins': 1024,  # 进一步增加到1024
         'num_quantized_bins': 1024,
         'OpTypesToExcludeOutputQuantization': ['Mul','Conv', 'MatMul', 'Gemm', 'Add', 'Sigmoid', 'Relu'],
         'QuantizeBias': False 
     }
     # 在量化前打印内存状态
-    print_memory_usage("Entropy")
+    print_memory_usage("MinMax")
 
     start_time = time.time()
-    import sys
-
     # 强制垃圾回收
     gc.collect()
-    from onnxruntime.quantization import CalibrationMethod
     print_memory_usage("量化开始前（垃圾回收后）")
     if not os.path.exists(model_output):
         print(f'{model_output}')
@@ -629,7 +632,18 @@ def quantize_static_inner(excluded_nodes_file, calibration_data_reader, model_ou
         quantize_globals = quantize_static.__globals__
         original_create_calibrator = quantize_globals.get("create_calibrator")
 
-        if provider_mode == "cuda" and original_create_calibrator is not None:
+        if calibration_data_reader is None:
+            if original_create_calibrator is None:
+                raise RuntimeError("当前 ONNX Runtime 不支持跳过 MinMax 标定")
+
+            def _create_empty_calibrator(*args, calibrate_method, **kwargs):
+                if calibrate_method != CalibrationMethod.MinMax:
+                    raise ValueError("只支持在 W8A16 权重量化中跳过 MinMax")
+                return _EmptyMinMaxCalibrator()
+
+            quantize_globals["create_calibrator"] = _create_empty_calibrator
+            print("已跳过 MinMax 激活标定（W8A16 仅量化权重）")
+        elif provider_mode == "cuda" and original_create_calibrator is not None:
             def _create_cuda_calibrator(*args, **kwargs):
                 calibrator = original_create_calibrator(*args, **kwargs)
                 calibrator.set_execution_providers(
@@ -654,6 +668,7 @@ def quantize_static_inner(excluded_nodes_file, calibration_data_reader, model_ou
                 model_input=model_input,
                 model_output=model_output,
                 calibration_data_reader=calibration_data_reader,
+                calibrate_method=CalibrationMethod.MinMax,
                 quant_format=QuantFormat.QDQ,
                 op_types_to_quantize=["Conv"],
                 activation_type=QuantType.QInt16,  # 激活值采用16位
@@ -897,6 +912,7 @@ if __name__ == '__main__':
     parser.add_argument("onnx_name", help="ONNX 基名（不含扩展名）")
     parser.add_argument("model_path", help="原始 *.pt 路径")
     parser.add_argument("--cali-dir", default=None, help="校准图目录（可选）")
+    parser.add_argument("--skip-minmax-calibration", action="store_true", help="跳过 W8A16 的 MinMax 激活标定")
     parser.add_argument("--preprocess-mode", default=None, help="预处理模式（passthrough | color_to_gray）")
     parser.add_argument("--export-fp32-only", action="store_true", help="只从原始 PT 导出 FP32 ONNX 基线")
     args = parser.parse_args()
@@ -954,51 +970,49 @@ if __name__ == '__main__':
     if not os.path.exists(excluded_nodes_file):
         extract_node(output_file, model_path, excluded_nodes_file)
 
-    calibration_data_reader = load_calibration_folder(
-        current_folder,
-        cali_dir=cali_dir,
-        preprocess_mode=preprocess_mode,
-    )
-   
+    calibration_data_reader = None
+    if not args.skip_minmax_calibration:
+        calibration_data_reader = load_calibration_folder(
+            current_folder, cali_dir=cali_dir, preprocess_mode=preprocess_mode,
+        )
+
     quantize_static_inner(excluded_nodes_file, calibration_data_reader, model_output, model_path)
     validate_weight_only_qdq(model_path, model_output)
     validate_input_contract(model_output, preprocess_mode)
 
-
-    # # 使用修改后的函数
-
-
-    original_path = f'{current_folder}/' + os.path.basename(model_path).replace('.onnx', '_output.onnx')
+    original_path = os.path.join(current_folder, f"{onnx_name}_fp16_output.onnx")
     if not os.path.exists(original_path):
-            add_first_conv_output(model_path, original_path)
-
-    model_path_quantized = f'{current_folder}/{onnx_name}.onnx'
-    output_path = f'{current_folder}/{onnx_name}_output.onnx'
+        add_first_conv_output(model_path, original_path)
+    output_path = os.path.join(current_folder, f"{onnx_name}_output.onnx")
     if not os.path.exists(output_path):
-        add_first_conv_output(model_path_quantized, output_path)
+        add_first_conv_output(model_output, output_path)
 
-
-    # 层误差对比：从校准目录取第一张图，避免写死文件名
-    cali_resolved = resolve_calibration_folder(current_folder, cali_dir=cali_dir)
-    sample_images = sorted(
-        os.path.join(cali_resolved, f)
-        for f in os.listdir(cali_resolved)
-        if f.lower().endswith(_IMAGE_EXTS) and os.path.isfile(os.path.join(cali_resolved, f))
-    )
+    # Supplied calibration data can still provide a single layer-error sample.
+    if args.skip_minmax_calibration:
+        diagnostic_dir = cali_dir or os.path.join(os.path.dirname(_resolve_path(current_folder)), "input", "cali")
+    else:
+        diagnostic_dir = resolve_calibration_folder(current_folder, cali_dir=cali_dir)
+    sample_images = []
+    if os.path.isdir(diagnostic_dir):
+        sample_images = sorted(
+            os.path.join(diagnostic_dir, filename)
+            for filename in os.listdir(diagnostic_dir)
+            if filename.lower().endswith(_IMAGE_EXTS) and os.path.isfile(os.path.join(diagnostic_dir, filename))
+        )
     if not sample_images:
-        print("⚠ 校准目录无图片，跳过层误差对比")
+        print("没有用于诊断的标定图片，跳过逐层误差对比")
         sys.exit(0)
+
     image_path = sample_images[0]
     print(f"✓ 层对比样例图: {image_path}")
 
     image = preprocess_by_mode(image_path, preprocess_mode, target_size=(1280, 1280), dtype=np.float16)
     input_data = {'images': image}
 
-    quantized_model_path = f'{current_folder}/{onnx_name}_output.onnx'
     _, info= get_conv_output_shapes_list(original_path)
     original_results, quantized_results = compare_corresponding_layers(
         original_path,
-        quantized_model_path,
+        output_path,
         input_data,
         info,
         onnx_name,

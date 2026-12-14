@@ -92,7 +92,7 @@ def check_grayscale_style(img_bgr: np.ndarray) -> Tuple[bool, str]:
 def validate_job_input(
     job_root: Path,
     *,
-    min_cali: int = 400,
+    min_cali: Optional[int] = 400,
     min_test: int = 1,
     nc: int = 6,
     expect_imgsz: int = 1280,
@@ -111,13 +111,15 @@ def validate_job_input(
     # --- 目录结构 ---
     for path, code, msg in (
         (input_dir, "missing_input", "缺少 input/ 目录"),
-        (cali_dir, "missing_cali", "缺少 input/cali/ 目录"),
         (test_img_dir, "missing_test_images", "缺少 input/test/images/ 目录"),
         (test_lab_dir, "missing_test_labels", "缺少 input/test/labels/ 目录"),
     ):
         if not path.is_dir():
             report.errors.append(_issue("error", code, msg, path))
             report.ok = False
+    if min_cali is not None and not cali_dir.is_dir():
+        report.errors.append(_issue("error", "missing_cali", "缺少 input/cali/ 目录", cali_dir))
+        report.ok = False
 
     # --- 模型 ---
     if not model_pt.is_file():
@@ -134,7 +136,7 @@ def validate_job_input(
     report.stats["cali_count"] = len(cali_images)
     report.stats["test_image_count"] = len(test_images)
 
-    if len(cali_images) < min_cali:
+    if min_cali is not None and len(cali_images) < min_cali:
         report.errors.append(
             _issue("error", "cali_too_few", f"标定图 {len(cali_images)} 张，需要至少 {min_cali} 张", cali_dir)
         )
@@ -156,7 +158,7 @@ def validate_job_input(
     test_stems_for_overlap = {p.stem for p in test_images}
     overlap = cali_stems & test_stems_for_overlap
     report.stats["cali_test_overlap_count"] = len(overlap)
-    if overlap:
+    if min_cali is not None and overlap:
         sample = ", ".join(sorted(overlap)[:5])
         report.errors.append(
             _issue(
@@ -178,7 +180,7 @@ def validate_job_input(
             )
         )
 
-    if len(cali_images) >= min_cali and len(cali_images) < 450:
+    if min_cali is not None and min_cali <= len(cali_images) < 450:
         report.warnings.append(
             _issue(
                 "warning",

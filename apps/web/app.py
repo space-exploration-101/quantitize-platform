@@ -232,6 +232,7 @@ async def index(request: Request):
             "preprocess_modes": PREPROCESS_MODES,
             "preprocess_mode": "passthrough",
             "onnx_device": "cpu",
+            "minmax_calibration": False,
             "onnx_cuda_available": worker.get("onnx_cuda_available", False),
             "errors": errors,
             "display_name": "",
@@ -331,6 +332,7 @@ async def monitor(request: Request, task_id: str):
             "has_zip": task.get("has_zip"),
             "preprocess_mode_label": task.get("preprocess_mode"),
             "onnx_device": task.get("onnx_device"),
+            "minmax_calibration": task.get("minmax_calibration"),
         },
     )
 
@@ -346,6 +348,7 @@ async def create_zip(
     onnx_name: str = Form(""),
     preprocess_mode: str = Form("passthrough"),
     onnx_device: str = Form("cpu"),
+    minmax_calibration: bool = Form(False),
     zip_file: UploadFile = File(...),
 ):
     if DEMO_MODE:
@@ -357,6 +360,7 @@ async def create_zip(
         "onnx_name": onnx_name,
         "preprocess_mode": preprocess_mode,
         "onnx_device": onnx_device,
+        "minmax_calibration": str(minmax_calibration).lower(),
     }
     r = await _forward_create("/api/tasks", data, files)
     payload = _try_json(r)
@@ -382,6 +386,7 @@ async def create_zip(
                 "preprocess_modes": PREPROCESS_MODES,
                 "preprocess_mode": preprocess_mode,
                 "onnx_device": onnx_device,
+                "minmax_calibration": minmax_calibration,
                 "onnx_cuda_available": worker.get("onnx_cuda_available", False),
                 "errors": _error_items(payload),
                 "display_name": display_name,
@@ -401,7 +406,8 @@ async def create_shared(
     onnx_name: str = Form(""),
     preprocess_mode: str = Form("passthrough"),
     onnx_device: str = Form("cpu"),
-    cali_dataset_id: str = Form(...),
+    minmax_calibration: bool = Form(False),
+    cali_dataset_id: str = Form(""),
     test_dataset_id: str = Form(...),
     model_pt: UploadFile = File(...),
 ):
@@ -414,6 +420,7 @@ async def create_shared(
         "onnx_name": onnx_name,
         "preprocess_mode": preprocess_mode,
         "onnx_device": onnx_device,
+        "minmax_calibration": str(minmax_calibration).lower(),
         "cali_dataset_id": cali_dataset_id,
         "test_dataset_id": test_dataset_id,
         "imgsz": "1280",
@@ -442,6 +449,8 @@ async def create_shared(
                 "preprocess_modes": PREPROCESS_MODES,
                 "preprocess_mode": preprocess_mode,
                 "onnx_device": onnx_device,
+                "minmax_calibration": minmax_calibration,
+                "cali_dataset_id": cali_dataset_id,
                 "onnx_cuda_available": worker.get("onnx_cuda_available", False),
                 "errors": _error_items(payload),
                 "display_name": display_name,
@@ -502,6 +511,7 @@ async def metrics_page(request: Request, task_id: str):
             "fpga_eval_name": data.get("fpga_eval_name") or "fpga_eval",
             "preprocess_mode_label": data.get("preprocess_mode") or "",
             "onnx_device": data.get("onnx_device"),
+            "minmax_calibration": data.get("minmax_calibration"),
             "eval_data": data.get("eval_data") or {},
             "stages": stages,
             "evaluation_contract": data.get("evaluation_contract"),

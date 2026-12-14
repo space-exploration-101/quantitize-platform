@@ -2,7 +2,7 @@
 {% block title %}新建任务 — 量化流水线{% endblock %}
 {% block content %}
 {% macro onnx_device_field() %}
-<label>ONNX 校准与评测设备
+<label>ONNX 执行设备
   <select name="onnx_device" required>
     <option value="cpu" {% if onnx_device != "cuda" or not onnx_cuda_available %}selected{% endif %}>CPU（默认）</option>
     <option value="cuda" {% if not onnx_cuda_available %}disabled{% elif onnx_device == "cuda" %}selected{% endif %}>GPU（CUDA）</option>
@@ -10,27 +10,39 @@
 </label>
 {% if not onnx_cuda_available %}<p class="hint">当前 API 镜像未启用 ONNX CUDA。</p>{% endif %}
 {% endmacro %}
+{% macro minmax_field(id) %}
+<label>MinMax 激活标定
+  <select name="minmax_calibration" aria-describedby="{{ id }}">
+    <option value="false"{% if not minmax_calibration %} selected{% endif %}>跳过（默认）</option>
+    <option value="true"{% if minmax_calibration %} selected{% endif %}>启用（用于对照）</option>
+  </select>
+</label>
+<p class="hint" id="{{ id }}">当前 W8A16 只量化权重，无需 MinMax 激活统计。5090 上 500 张测试图的预测和 297 个部署 BIN 在跳过后完全一致。</p>
+{% endmacro %}
 <h1>新建量化任务</h1>
-<p>推荐：<strong>仅上传 model.pt</strong>，标定/测试数据从 <a href="/datasets">共享数据集</a> 选择（多任务复用，不重复拷贝）。</p>
+<p>推荐只上传 <strong>model.pt</strong>，数据从 <a href="/datasets">共享数据集</a> 选择。</p>
 {% if errors %}
 <div class="errors">
   <h3>检校失败</h3>
   <ul>{% for e in errors %}<li>{{ e.message }}</li>{% endfor %}</ul>
 </div>
 {% endif %}
-<p class="hint">设备选项用于量化校准、ONNX 评测和软件回环。PT 评测仍使用 GPU。换设备做对照时，请另建任务。</p>
+<p class="hint">设备选项用于 ONNX 评测、软件回环及手动启用的 MinMax 标定。PT 评测使用 GPU。换设备做对照时，请另建任务。</p>
 
 <h2>方式 A — 共享数据集（推荐）</h2>
 <form action="/tasks/shared" method="post" enctype="multipart/form-data" class="form-block">
   <label>任务显示名 <input name="display_name" required value="{{ display_name or '' }}"></label>
   <label>ONNX 基名 <input name="onnx_name" placeholder="默认同显示名"></label>
+  {{ minmax_field("shared-minmax-hint") }}
   <label>标定数据集
-    <select name="cali_dataset_id" required>
+    <select name="cali_dataset_id" aria-describedby="shared-cali-hint">
+      <option value="">不提供标定集</option>
       {% for d in cali_datasets %}
-      <option value="{{ d.id }}">{{ d.display_name }}</option>
+      <option value="{{ d.id }}"{% if cali_dataset_id == d.id %} selected{% endif %}>{{ d.display_name }}</option>
       {% endfor %}
     </select>
   </label>
+  <p class="hint" id="shared-cali-hint">启用 MinMax 时必选。跳过 MinMax 时，若提供标定集，仅用第一张图做逐层误差诊断。</p>
   <label>测试数据集（含 FPGA 测试包子目录）
     <select name="test_dataset_id" required>
       {% for d in test_datasets %}
@@ -54,7 +66,7 @@
 </form>
 
 <h2>方式 B — 整包 zip 上传</h2>
-<p>结构：<code>model.pt</code>、<code>cali/</code>、<code>test/images/</code>、<code>test/labels/</code>（数据会拷入本任务，不复用共享集）</p>
+<p>ZIP 需包含 <code>model.pt</code>、<code>test/images/</code> 和 <code>test/labels/</code>。启用 MinMax 时还需 <code>cali/</code>。</p>
 <p>新包另需 <code>evaluation_metadata.json</code> 明确评价版本、标签格式及类别/点位定义；缺失时拒绝创建。</p>
 <form action="/tasks" method="post" enctype="multipart/form-data" class="form-block">
   <label>任务显示名 <input name="display_name" required></label>
@@ -67,6 +79,7 @@
     </select>
   </label>
   {{ onnx_device_field() }}
+  {{ minmax_field("zip-minmax-hint") }}
   <label>数据 zip <input type="file" name="zip_file" accept=".zip" required></label>
   <button type="submit" {% if busy %}disabled{% endif %}>上传并创建</button>
 </form>

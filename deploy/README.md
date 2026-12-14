@@ -106,6 +106,8 @@ curl -fsS http://127.0.0.1:8000/api/worker
 
 API 可在两种任务创建表单中传 `onnx_device=cpu` 或 `onnx_device=cuda`。旧任务和省略该字段的 API 调用沿用原环境设置，包括 `QUANTIZE_CALIBRATION_PROVIDER` 和 KPTS 的 `KPTS_ORT_PROVIDER`。镜像身份可通过 `KPTS_RUNTIME_IMAGE_ID` 注入运行记录。
 
+新任务默认跳过 W8A16 的 MinMax 激活标定，标定集可留空。提供标定集时仍可用第一张图做逐层误差诊断。需要复现标定流程时，在网页选择「启用（用于对照）」或在任务创建 API 传 `minmax_calibration=true`，并提供标定集。旧任务的配置缺少该字段时会继续执行标定。
+
 ## 查看日志
 
 ```bash

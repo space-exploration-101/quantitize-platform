@@ -54,6 +54,7 @@ class JobConfig:
     evaluation_contract: Optional[dict] = None
     onnx_device: Optional[str] = None
     fp32_baseline: bool = False
+    minmax_calibration: bool = True  # Jobs written before this option ran MinMax.
 
     def __post_init__(self) -> None:
         if self.onnx_device not in (None, "cpu", "cuda"):
@@ -96,6 +97,7 @@ class JobConfig:
             evaluation_contract=data.get("evaluation_contract"),
             onnx_device=data.get("onnx_device"),
             fp32_baseline=bool(data.get("fp32_baseline", False)),
+            minmax_calibration=data.get("minmax_calibration", True),
         )
 
     @classmethod

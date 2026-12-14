@@ -30,7 +30,7 @@ def main() -> int:
     cfg = JobConfig.from_job_dir(args.job_dir)
     report = validate_job_input(
         cfg.job_root,
-        min_cali=args.min_cali,
+        min_cali=args.min_cali if cfg.minmax_calibration else None,
         min_test=args.min_test,
         nc=cfg.nc,
         expect_imgsz=cfg.imgsz,

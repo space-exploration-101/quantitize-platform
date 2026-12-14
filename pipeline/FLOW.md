@@ -70,7 +70,7 @@ Pose 输出为 `[1,4+nc+6,34000]`。量化入口检查 ONNX 输入 ABI，PT 导�
 job_config.json          # 任务配置（onnx_name、预处理、nc…）
 input/
   model.pt
-  cali/                  # 校准图（或指向 shared_data 的链接）
+  cali/                  # 校准图或共享数据集链接（启用 MinMax 时必需）
   test/images|labels/    # 测试集
 workspace/               # 量化 onnx、bin、all_bin
 fpga_test_pack/          # FPGA 侧视测包
@@ -214,7 +214,11 @@ $PY pipeline/engine/quantitize.py \
   --preprocess-mode passthrough
 ```
 
-校准目录解析优先级（不再写死 `engine/cali_data`）：
+当前 W8A16 只量化 Conv 权重。通过网页或 API 创建的新任务默认跳过 MinMax 激活标定，测试集照常用于评测。直接运行上面的命令仍执行标定，可加 `--skip-minmax-calibration` 跳过。跳过时若在任务标定目录提供了图片，第一张仍用于逐层误差诊断。
+
+导出逐层 BIN 时，若没有配置探针且找不到标定图，流水线使用测试集的第一张图片运行探针推理。部署权重和偏置仍来自量化 ONNX 的常量。
+
+启用 MinMax 时按以下顺序查找标定目录。
 
 1. `--cali-dir`
 2. 环境变量 `QUANTITIZE_CALI_DIR`

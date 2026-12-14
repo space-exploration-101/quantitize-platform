@@ -119,6 +119,7 @@ def create_from_zip(
     preprocess_mode: str,
     content: bytes,
     onnx_device: Optional[str] = None,
+    minmax_calibration: bool = False,
 ) -> tuple[int, dict[str, Any]]:
     validate_task_onnx_device(onnx_device)
     if len(content) > MAX_ZIP_BYTES:
@@ -134,6 +135,7 @@ def create_from_zip(
         onnx_name=oname,
         preprocess_mode=mode,
         onnx_device=onnx_device,
+        minmax_calibration=minmax_calibration,
         input_channels=1,
         input_semantics="gray1",
     )
@@ -180,6 +182,7 @@ def create_from_zip(
                 data["onnx_name"] = onnx_name.strip()
             data["preprocess_mode"] = mode
             data["onnx_device"] = onnx_device
+            data["minmax_calibration"] = minmax_calibration
             (cfg.job_root / "job_config.json").write_text(
                 json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
             )
@@ -196,7 +199,7 @@ def create_from_zip(
         _init_manifest(cfg)
         report = validate_job_input(
             cfg.job_root,
-            min_cali=cfg.min_cali_images,
+            min_cali=cfg.min_cali_images if cfg.minmax_calibration else None,
             min_test=cfg.min_test_images,
             nc=cfg.nc,
             expect_imgsz=cfg.imgsz,
@@ -240,7 +243,7 @@ def create_from_shared(
     display_name: str,
     onnx_name: str,
     preprocess_mode: str,
-    cali_dataset_id: str,
+    cali_dataset_id: str = "",
     test_dataset_id: str,
     imgsz: int,
     model_bytes: bytes,
@@ -248,13 +251,16 @@ def create_from_shared(
     min_test_images: Optional[int] = None,
     nc: Optional[int] = None,
     onnx_device: Optional[str] = None,
+    minmax_calibration: bool = False,
 ) -> tuple[int, dict[str, Any]]:
     validate_task_onnx_device(onnx_device)
     name = display_name.strip() or "shared_task"
     cali_id = cali_dataset_id.strip()
     test_id = test_dataset_id.strip()
-    if not cali_id or not test_id:
-        raise _http_400("需要 cali_dataset_id 和 test_dataset_id")
+    if not test_id:
+        raise _http_400("请选择测试数据集")
+    if minmax_calibration and not cali_id:
+        raise _http_400("启用 MinMax 激活标定时，必须选择标定数据集")
     try:
         mode = normalize_preprocess_mode(preprocess_mode)
     except ValueError as e:
@@ -265,6 +271,7 @@ def create_from_shared(
     extra: dict[str, Any] = {
         "preprocess_mode": mode,
         "onnx_device": onnx_device,
+        "minmax_calibration": minmax_calibration,
         "imgsz": imgsz,
         "cali_dataset_id": cali_id,
         "test_dataset_id": test_id,
@@ -293,7 +300,7 @@ def create_from_shared(
         _init_manifest(cfg)
         report = validate_job_input(
             cfg.job_root,
-            min_cali=cfg.min_cali_images,
+            min_cali=cfg.min_cali_images if cfg.minmax_calibration else None,
             min_test=cfg.min_test_images,
             nc=cfg.nc,
             expect_imgsz=cfg.imgsz,

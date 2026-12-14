@@ -555,7 +555,7 @@ def _first_image(folder):
 
 
 def resolve_generate_bin_image(model_path):
-    """抽 bin 探针图：环境变量 > 引擎旁遗留 cali_data > 旧项目 cali_data > 本任务 input/cali。"""
+    """Use the task's test images when the configured and calibration probes are absent."""
     env = os.environ.get("GENERATE_BIN_IMAGE", "").strip()
     if env and os.path.isfile(env):
         return os.path.abspath(env)
@@ -570,8 +570,9 @@ def resolve_generate_bin_image(model_path):
     legacy_probe = os.path.join(legacy, "cali_data", _PROBE_IMAGE_NAME)
     if os.path.isfile(legacy_probe):
         return os.path.abspath(legacy_probe)
-    job_cali = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(model_path))), "input", "cali")
-    img = _first_image(job_cali)
+    job_input = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(model_path))), "input")
+    input_dirs = [job_input]
+    img = _first_image(os.path.join(job_input, "cali"))
     if img:
         return img
     # scratch 布局下 model 位于 TASK_SCRATCH_ROOT/<task_id>/workspace，
@@ -581,18 +582,24 @@ def resolve_generate_bin_image(model_path):
     if output_root and scratch_root:
         try:
             task_id = os.path.relpath(os.path.abspath(model_path), os.path.abspath(scratch_root)).split(os.sep)[0]
-            persistent_cali = os.path.join(output_root, task_id, "input", "cali")
-            img = _first_image(persistent_cali)
-            if img:
-                return img
+            if task_id not in (os.curdir, os.pardir):
+                persistent_input = os.path.join(output_root, task_id, "input")
+                input_dirs.append(persistent_input)
+                img = _first_image(os.path.join(persistent_input, "cali"))
+                if img:
+                    return img
         except (OSError, ValueError):
             pass
     img = _first_image(os.path.join(legacy, "cali_data"))
     if img:
         return img
+    for input_dir in input_dirs:
+        img = _first_image(os.path.join(input_dir, "test", "images"))
+        if img:
+            return img
     raise FileNotFoundError(
         "未找到 generate_bin 探针图。可设置 GENERATE_BIN_IMAGE，"
-        "或保证任务 input/cali 有图，或保留旧项目 cali_data。"
+        "或保证任务 input/cali 或 input/test/images 有图。"
     )
 
 

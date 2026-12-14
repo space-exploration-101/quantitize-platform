@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import onnx
@@ -19,6 +22,7 @@ if str(ENGINE) not in sys.path:
 from check_certain_layer_multi import (  # noqa: E402
     GenerateBinTensorContractError,
     instrument_conv_inputs,
+    resolve_generate_bin_image,
 )
 
 
@@ -40,6 +44,24 @@ def _qdq_conv_model() -> onnx.ModelProto:
 
 
 class GenerateBinQDQTests(unittest.TestCase):
+    def test_scratch_job_can_use_a_test_image_when_calibration_data_is_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / "scratch" / "task" / "workspace" / "deploy.onnx"
+            inputs = root / "jobs" / "task" / "input"
+            test_image = inputs / "test" / "images" / "sample.png"
+            test_image.parent.mkdir(parents=True)
+            test_image.touch()
+            with patch.dict(os.environ, {
+                "GENERATE_BIN_IMAGE": "", "QUANTITIZE_LEGACY_DIR": str(root / "legacy"),
+                "OUTPUT_DATA_ROOT": str(root / "jobs"), "TASK_SCRATCH_ROOT": str(root / "scratch"),
+            }):
+                self.assertEqual(Path(resolve_generate_bin_image(model)), test_image)
+                cali_image = inputs / "cali" / "sample.png"
+                cali_image.parent.mkdir()
+                cali_image.touch()
+                self.assertEqual(Path(resolve_generate_bin_image(model)), cali_image)
+
     def test_conv_input_is_exact_dequantized_tensor(self) -> None:
         model, added = instrument_conv_inputs(_qdq_conv_model())
         self.assertEqual(added, ["images_dq"])

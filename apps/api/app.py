@@ -204,6 +204,7 @@ def get_task(task_id: str) -> dict[str, Any]:
         "onnx_name": cfg.onnx_name,
         "preprocess_mode": cfg.preprocess_mode,
         "onnx_device": cfg.onnx_device,
+        "minmax_calibration": cfg.minmax_calibration,
         "status": _task_status(manifest),
         "manifest": manifest,
         "steps": pipeline_steps(cfg.fp32_baseline),
@@ -225,6 +226,7 @@ async def create_task_zip(
     onnx_name: str = Form(""),
     preprocess_mode: str = Form(DEFAULT_PREPROCESS),
     onnx_device: Optional[str] = Form(None),
+    minmax_calibration: bool = Form(False),
     archive: Optional[UploadFile] = File(None),
     zip_file: Optional[UploadFile] = File(None),
 ):
@@ -238,6 +240,7 @@ async def create_task_zip(
         preprocess_mode=preprocess_mode,
         content=content,
         onnx_device=onnx_device,
+        minmax_calibration=minmax_calibration,
     )
     return JSONResponse(payload, status_code=status)
 
@@ -248,7 +251,8 @@ async def create_task_shared(
     onnx_name: str = Form(""),
     preprocess_mode: str = Form(DEFAULT_PREPROCESS),
     onnx_device: Optional[str] = Form(None),
-    cali_dataset_id: str = Form(...),
+    minmax_calibration: bool = Form(False),
+    cali_dataset_id: str = Form(""),
     test_dataset_id: str = Form(...),
     imgsz: int = Form(1280),
     min_cali_images: Optional[int] = Form(None),
@@ -266,6 +270,7 @@ async def create_task_shared(
         onnx_name=onnx_name,
         preprocess_mode=preprocess_mode,
         onnx_device=onnx_device,
+        minmax_calibration=minmax_calibration,
         cali_dataset_id=cali_dataset_id,
         test_dataset_id=test_dataset_id,
         imgsz=imgsz,

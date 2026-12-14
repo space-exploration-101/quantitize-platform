@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from job_config import JobConfig
 from manifest import load_manifest
 import runner_core
+from validate_input import validate_job_input
 
 
 class RoundtripIntegrationTests(unittest.TestCase):
@@ -113,6 +114,59 @@ class RoundtripIntegrationTests(unittest.TestCase):
         self.cfg.onnx_device = "cuda"
         self.cfg.save()
         self.assertEqual(JobConfig.from_job_dir(self.root).onnx_device, "cuda")
+
+    def test_web_defaults_to_skipping_minmax_and_forwards_opt_in(self):
+        client = TestClient(web_app.app)
+        with patch.object(web_app, "_worker_and_datasets", new=AsyncMock(return_value=({}, {}))):
+            page = client.get("/")
+        self.assertEqual(page.text.count('name="minmax_calibration"'), 2)
+        self.assertEqual(page.text.count('value="false" selected>跳过（默认）'), 2)
+        for path, data, field in (
+            ("/tasks", {}, "zip_file"),
+            ("/tasks/shared", {"test_dataset_id": "test"}, "model_pt"),
+        ):
+            for choice in ({}, {"minmax_calibration": "true"}):
+                with self.subTest(path=path, choice=choice), patch.object(
+                    web_app, "_forward_create", new=AsyncMock(
+                        return_value=SimpleNamespace(status_code=201, json=lambda: {"task_id": "test"})
+                    )
+                ) as forward:
+                    response = client.post(
+                        path, data={**data, **choice}, files={field: ("input", b"data")}, follow_redirects=False
+                    )
+                    self.assertEqual(response.status_code, 303)
+                    self.assertEqual(
+                        forward.await_args.args[1]["minmax_calibration"],
+                        choice.get("minmax_calibration", "false"),
+                    )
+
+    def test_runner_honors_saved_minmax_flag_and_preserves_legacy_default(self):
+        self.assertTrue(JobConfig.from_job_dir(self.root).minmax_calibration)
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), patch.object(
+                runner_core, "run_script", return_value=SimpleNamespace(returncode=0)
+            ) as execute:
+                self.cfg.minmax_calibration = enabled
+                self.cfg.save()
+                cfg = JobConfig.from_job_dir(self.root)
+                runner_core.step_quantize(cfg, {})
+                self.assertEqual("--skip-minmax-calibration" in execute.call_args.args[1], not enabled)
+
+    def test_input_without_calibration_images_only_reports_errors_if_required(self):
+        optional = validate_job_input(self.root, min_cali=None)
+        required = validate_job_input(self.root)
+        self.assertNotIn("missing_cali", {error.code for error in optional.errors})
+        self.assertIn("missing_model", {error.code for error in optional.errors})
+        self.assertIn("cali_too_few", {error.code for error in required.errors})
+
+    def test_enabling_minmax_requires_a_shared_calibration_dataset(self):
+        with self.assertRaises(HTTPException) as error:
+            create_task.create_from_shared(
+                display_name="test", onnx_name="test", preprocess_mode="passthrough",
+                test_dataset_id="test", imgsz=1280, model_bytes=b"model", minmax_calibration=True,
+            )
+        self.assertEqual(error.exception.status_code, 400)
+        self.assertIn("必须选择标定数据集", error.exception.detail)
 
     def test_cuda_is_rejected_without_the_cuda_image(self):
         with patch.object(create_task, "onnx_cuda_available", return_value=False):

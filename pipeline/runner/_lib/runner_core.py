@@ -103,6 +103,8 @@ def step_quantize(cfg: JobConfig, manifest: dict) -> None:
         "--preprocess-mode",
         cfg.preprocess_mode,
     ]
+    if not cfg.minmax_calibration:
+        args.append("--skip-minmax-calibration")
     env_overrides = None
     if cfg.onnx_device is not None:
         env_overrides = {
@@ -230,6 +232,8 @@ def run_full_pipeline(cfg: JobConfig) -> None:
     manifest = load_manifest(cfg.manifest_path)
     if manifest.get("onnx_device", cfg.onnx_device) != cfg.onnx_device:
         raise RuntimeError("不能在同一任务中更改 ONNX 执行设备，请创建新任务")
+    if manifest.get("minmax_calibration", cfg.minmax_calibration) != cfg.minmax_calibration:
+        raise RuntimeError("不能在同一任务中更改 MinMax 标定设置，请创建新任务")
     if cfg.onnx_device == "cuda" and not onnx_cuda_available():
         raise RuntimeError("当前 API 镜像不支持 ONNX CUDA 任务")
     scratch = ensure_scratch_ready(cfg)
@@ -240,6 +244,7 @@ def run_full_pipeline(cfg: JobConfig) -> None:
     manifest["job_id"] = cfg.job_id
     if cfg.onnx_device is not None:
         manifest["onnx_device"] = cfg.onnx_device
+    manifest["minmax_calibration"] = cfg.minmax_calibration
     manifest["status"] = "running"
     manifest["scratch"] = scratch
     manifest.pop("error", None)
