@@ -71,7 +71,9 @@ job_config.json          # 任务配置（onnx_name、预处理、nc…）
 input/
   model.pt
   cali/                  # 校准图或共享数据集链接（启用 MinMax 时必需）
-  test/images|labels/    # 测试集
+  test/images/           # 1280×1280 单通道评测图
+  test/labels/           # 同名 YOLO Pose 标签，按 1280 画布归一化
+  test/fpga_images/      # 可选的同名 1000×1000 无黑边板测源图
 workspace/               # 量化 onnx、bin、all_bin
 fpga_test_pack/          # FPGA 侧视测包
 results/                 # pt_eval / onnx_eval / fpga_input_roundtrip_eval
@@ -80,7 +82,7 @@ manifest.json            # 流水线状态
 *_quantized_bundle.zip   # 最终交付包
 ```
 
-部署启用 `TASK_SCRATCH_ROOT` 时，`workspace/` 与 `fpga_test_pack/` 可位于 scratch，
+部署启用 `TASK_SCRATCH_ROOT` 时，`workspace/` 可位于 scratch。历史任务的 `fpga_test_pack/` 也可能位于 scratch，
 不要根据任务目录拼出实际绝对路径。成功任务在 ZIP 验证后才清理 scratch，失败时先复制并校验
 `failure_artifacts`。本次核对的生产挂载和镜像恢复边界见 [H200 同步清单](../docs/evidence/runtime/2026-12-03-h200-source-sync.md)。
 
@@ -99,6 +101,21 @@ manifest.json            # 流水线状态
 
 共享集：`data/shared_data/`（`SHARED_DATA_ROOT` 可覆盖）。  
 从旧树灌数时设 `QUANTITIZE_LEGACY_DIR`，再跑 `09_bootstrap_shared_datasets.py`（只读旧目录）。
+
+### Pose21 图像准备与交付
+
+以同一张 **1000×1000、8bit、单通道、无黑边**的图为源，按用途准备两路输入。
+
+| 用途 | 从 1000×1000 图开始 | 文件位置 |
+|---|---|---|
+| 下游 FPGA 实机测试 | 双线性放大到 2000×2000，满量程映射到 12bit 后打包。每两像素 3 字节，每行 4096 字节，包含 3000 字节有效数据和 1096 字节末尾补零。 | 原图可放 `input/test/fpga_images/`，完成后取 `fpga_test_pack/bins/` 和 `source_1000/` |
+| 标定和软件直接评测 | 四周各补 140 像素黑边，得到 1280×1280 灰度 PNG。框中心及可见关键点从有效画面像素坐标各加 140，框宽高不变，再按 1280 归一化为 YOLO Pose 标签。 | `input/test/images/`、`input/test/labels/`，启用 MinMax 时另用 `input/cali/` |
+
+用共享集或上传 ZIP 创建任务时，两路图片使用相同的文件名主干。平台要求无边图与带边图的中央 `[140:1140, 140:1140]` 逐像素一致。已有带边评测集时可以省略 `fpga_images/`。制包先核实四边各 140 像素为零，再取中央区域。
+
+下游使用 `fpga_test_pack/labels.json` 中的 1000 有效画面像素坐标。`manifest.json` 对应每张测试图、无边源图和 BIN，并记录校验值。平台使用 `labels_1280.json` 的模型输入坐标。模型部署文件在 `<job_id>_quantized_bundle.zip`，图像测试包独立保存在任务目录。
+
+复现 Orange 的 `20261102_21类目标_计算单元` 批次时，以 `5-image_bin/png/`、`5-image_bin/image_bin/` 和 `5-image_bin/json/labels.json` 作为正式交付的对照。该批次的旧 `fpag_test/image_bin/` 按带黑边的 1280 整图放大，保留用于历史追溯。
 
 ---
 
@@ -259,7 +276,7 @@ $PY pipeline/runner/02_onnx_eval.py \
 $PY pipeline/runner/04_generate_fpga_test_pack.py --job-dir "$JOB"
 ```
 
-**预期：** `$JOB/fpga_test_pack/`（由 test 图转换的侧视测包）。
+**预期：** `$JOB/fpga_test_pack/`，随任务输出保留，供单独交付。直接评测仍用 `test/images/` 的 1280×1280 图。板测 BIN 使用 `test/fpga_images/` 中同名的 1000×1000 Gray1 PNG（如有，须与测试图中央区域逐像素一致）。否则先校验测试图四边各 140 像素为零，再取中央 1000×1000。`source_1000/` 保存实际用于编码的无边图。`bins/` 采用双线性放大到 2000×2000、满量程 8bit→12bit 和 packed-U12 行布局，`side_view/` 保存解包后的 2000×2000 灰度图。
 
 #### 第 5 步 — `fpga_input_roundtrip_eval`（输入回环）
 
@@ -271,7 +288,7 @@ $PY pipeline/runner/02_onnx_eval.py \
   --batch-size 8
 ```
 
-**预期：** `$JOB/results/fpga_input_roundtrip_eval/`。这是 ONNX 软件输入回环，不代表 FPGA 实机计算验收。API 兼容读取历史 `fpga_eval` 目录，恢复旧 manifest 时将旧阶段状态迁移到新名称；页面使用 API 返回的目录名加载样例图。
+**预期：** `$JOB/results/fpga_input_roundtrip_eval/`。新测试包采用解包灰度图 2×2 平均降采样到 1000×1000，再补四周 140 像素送入 ONNX。历史包沿用原先的整图缩放。此阶段记录软件模拟结果，板端实测单独验收。API 兼容读取历史 `fpga_eval` 目录，恢复旧 manifest 时将旧阶段状态迁移到新名称；页面使用 API 返回的目录名加载样例图。
 
 #### 第 6 步 — `generate_bin`
 

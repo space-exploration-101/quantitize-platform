@@ -43,13 +43,14 @@
     </select>
   </label>
   <p class="hint" id="shared-cali-hint">启用 MinMax 时必选。跳过 MinMax 时，若提供标定集，仅用第一张图做逐层误差诊断。</p>
-  <label>测试数据集（含 FPGA 测试包子目录）
+  <label>测试数据集（带黑边的 1280×1280 图）
     <select name="test_dataset_id" required>
       {% for d in test_datasets %}
       <option value="{{ d.id }}">{{ d.display_name }} · {{ 'KPTS v1' if d.evaluation_profile == 'kpts_pixel_v1' else ('历史评价' if d.evaluation_profile == 'legacy_pose_kpt_center_v1' else '待登记评价格式') }}</option>
       {% endfor %}
     </select>
   </label>
+  <p class="hint">直接评测使用 1280 图。生成 FPGA 图像 BIN 时，使用与测试图中央区域对应的无黑边 1000×1000 图。</p>
   <label>输入预处理
     <select name="preprocess_mode" required>
       {% for value, label in preprocess_modes %}

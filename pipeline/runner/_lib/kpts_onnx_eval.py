@@ -15,7 +15,7 @@ from kpts_metrics import normalize_names, aggregate_keypoints, canonical_sha256,
 from kpts_pt_eval import sha256, write_json, _overlay, runtime_identity
 from kpts_compare import compare_predictions
 from eval_common import aggregate_detection_metrics, evaluate_image_pair, match_detection_assignments, ensure_nms_imported, run_onnx_batch
-from preprocess import imread_unicode
+from preprocess import FPGA_ROUNDTRIP_GEOMETRY, fpga_camera_view_to_net1280, imread_unicode, uses_camera_roundtrip
 from env import ORT_PROVIDERS, create_ort_session
 
 def decode_pose_detections(detections,nc):
@@ -68,6 +68,7 @@ def run_kpts_onnx_eval(cfg,model_path,input_mode,*,model_role='quantized',batch_
             raise ValueError('ONNX artifact provenance differs from frozen PT/model role')
     session,inp,out,version=model_session(model_path,c,cfg.onnx_device,model_role=model_role)
     source_root=cfg.fpga_test_pack_dir/'side_view' if side else cfg.test_images_dir
+    camera_roundtrip = side and uses_camera_roundtrip(cfg.fpga_test_pack_dir)
     if side:
         actual={p.stem for p in source_root.glob('*.png')}
         if actual!={p.stem for p in images}:raise ValueError('Incomplete/extra input roundtrip images')
@@ -88,7 +89,10 @@ def run_kpts_onnx_eval(cfg,model_path,input_mode,*,model_role='quantized',batch_
         plane=imread_unicode(source,flags=cv2.IMREAD_UNCHANGED)
         if plane.dtype!=np.uint8 or plane.shape!=((2000,2000) if side else (1280,1280)):
             raise ValueError('Unexpected stage input geometry: '+source.name)
-        if side:plane=cv2.resize(plane,(1280,1280),interpolation=cv2.INTER_LINEAR)
+        if camera_roundtrip:
+            plane = fpga_camera_view_to_net1280(plane)
+        elif side:
+            plane = cv2.resize(plane, (1280, 1280), interpolation=cv2.INTER_LINEAR)
         tensor=(plane.astype(dtype)/dtype(255))[None,None]
         d=run_onnx_batch(session,inp.name,out.name,tensor,cfg.conf,cfg.iou,cfg.max_det,cfg.nc,max_ort_batch=1)[0]
         boxes,kpts=decode_pose_detections(d,cfg.nc)
@@ -138,12 +142,15 @@ def run_kpts_onnx_eval(cfg,model_path,input_mode,*,model_role='quantized',batch_
     for r in input_rows:
         p=source_root/(Path(r['image']).stem+'.png') if side else source_root/r['image']
         if sha256(p)!=r['stage_input_sha256']:raise ValueError('Stage image changed during inference')
+    geometry = "net1280_identity"
+    if side:
+        geometry = FPGA_ROUNDTRIP_GEOMETRY if camera_roundtrip else "legacy_camera2000_resize1280"
     write_json(partial/'run_metadata.json',{'finished_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'elapsed_seconds':time.perf_counter()-started,
                'model_sha256':model_hash,'source_pt_sha256':c['model_sha256'],'input_manifest_sha256':c['input_manifest_sha256'],
                'evaluation_contract_sha256':canonical_sha256(c),'onnxruntime':version,'providers':session.get_providers(),
                'input_dtype':str(dtype),'model_role':model_role,'input_mode':input_mode,'stage_inputs':input_rows,
                'cuda_tf32_disabled':model_role=='fp32' and session.get_providers()[0]==ORT_PROVIDERS['cuda'],
-               'geometry':'direct: net1280 identity; roundtrip: 2000 Gray1 -> resize 1280; predictions already in net1280',
+               'geometry':geometry,
                **runtime_identity(),
                'code_sha256':{p.name:sha256(p) for p in [Path(__file__),Path(__file__).with_name('kpts_metrics.py'),Path(__file__).with_name('kpts_compare.py'),Path(__file__).with_name('kpts_contract.py')]}})
     (partial/'VERIFIED').write_text(f'profile=kpts_pixel_v1\nimages={len(images)}\nhardware=NOT_TESTED\n')

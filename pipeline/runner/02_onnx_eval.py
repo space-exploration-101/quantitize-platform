@@ -33,8 +33,10 @@ from eval_common import (  # noqa: E402
 )
 from job_config import JobConfig  # noqa: E402
 from preprocess import (  # noqa: E402
+    fpga_camera_view_to_net1280,
     imread_unicode,
     preprocess_bgr_by_mode,
+    uses_camera_roundtrip,
 )
 
 DEFAULT_BATCH_SIZE = 8
@@ -43,12 +45,14 @@ DEFAULT_BATCH_SIZE = 8
 def preprocess_chw(
     img_path: Path,
     imgsz: int,
-    side_view_mode: bool,
+    camera_roundtrip: bool,
     preprocess_mode: str,
 ) -> tuple[np.ndarray, tuple[int, int], tuple[int, int]]:
     """返回 (1,H,W) float16 与原始/预处理尺寸。"""
-    img = imread_unicode(img_path)
+    img = imread_unicode(img_path, flags=cv2.IMREAD_UNCHANGED) if camera_roundtrip else imread_unicode(img_path)
     orig_h, orig_w = img.shape[:2]
+    if camera_roundtrip:
+        img = fpga_camera_view_to_net1280(img)
     # direct 与 FPGA 输入 roundtrip 都必须遵守 job_config.preprocess_mode，输出始终 1 通道。
     chw = preprocess_bgr_by_mode(img, preprocess_mode, (imgsz, imgsz), dtype=np.float16)[0]
     return chw, (orig_h, orig_w), (imgsz, imgsz)
@@ -57,7 +61,7 @@ def preprocess_chw(
 def load_eval_batch(
     image_paths: list[Path],
     imgsz: int,
-    side_view_mode: bool,
+    camera_roundtrip: bool,
     preprocess_mode: str,
     *,
     workers: int = 4,
@@ -65,7 +69,7 @@ def load_eval_batch(
     from concurrent.futures import ThreadPoolExecutor
 
     def _one(img_path: Path) -> tuple[np.ndarray, Path, tuple[int, int], tuple[int, int]]:
-        chw, orig_shape, prep_shape = preprocess_chw(img_path, imgsz, side_view_mode, preprocess_mode)
+        chw, orig_shape, prep_shape = preprocess_chw(img_path, imgsz, camera_roundtrip, preprocess_mode)
         return chw, img_path, orig_shape, prep_shape
 
     if workers > 1 and len(image_paths) > 1:
@@ -115,6 +119,7 @@ def run_onnx_eval(
         max_det=cfg.max_det,
     )
     side_view = input_mode == "fpga_side_view"
+    camera_roundtrip = side_view and uses_camera_roundtrip(cfg.fpga_test_pack_dir)
     if side_view:
         images_root = cfg.fpga_test_pack_dir / "side_view"
         title = "ONNX FPGA Input Roundtrip Evaluation"
@@ -145,7 +150,7 @@ def run_onnx_eval(
     for bi in range(n_batches):
         batch_paths = images[bi * batch_size : (bi + 1) * batch_size]
         batch_tensor, meta = load_eval_batch(
-            batch_paths, ev.imgsz, side_view, cfg.preprocess_mode
+            batch_paths, ev.imgsz, camera_roundtrip, cfg.preprocess_mode
         )
         detections_list = run_onnx_batch(
             session,

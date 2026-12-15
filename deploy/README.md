@@ -1,66 +1,54 @@
 # Deploy — Web + API
 
-工作目录：`quantitize-platform` 根目录（本文件所在目录的上一级）。
+以下命令在 `quantitize-platform` 仓库根目录执行。
 
-本机 `docker.io` 不含 Compose / Buildx。已在 `~/.docker/cli-plugins/` 安装 user-local `docker-compose`（v2.32.4）和 `docker-buildx`。
+启动服务需要 Docker Engine、Compose 和已配置的 NVIDIA Container Toolkit。构建镜像时再检查 Buildx。
 
-流水线 / 补丁 / 编排设计说明见：[`../pipeline/FLOW.md`](../pipeline/FLOW.md)（M2–M3）。
-
-## API 环境包
-
-API Dockerfile 使用 **`ywang/yolo-gray1-quant:ultralytics-8.3.98-v6`**（1 通道 Gray1）。
-先查[运行身份与归档](../docs/evidence/runtime/2026-12-03-h200-source-sync.md)。如果此基础标签缺失，
-不能直接从 Dockerfile 重建当前 API 镜像。恢复使用匹配的归档镜像和宿主挂载，不以重新构建代替。
-若已取得并核验基础镜像及依赖，仅在独立构建环境尝试，不覆盖生产镜像。
-
-旧 21GB conda 打包方式（`yolov8_env.tar.gz` + extra build-context）仅作历史参考，见仓库内 `deploy/Dockerfile.api` 更早版本 / 镜像标签 `pre-gray1-20260910`。
-
-检查：
+数据流和任务编排见[流水线说明](../pipeline/FLOW.md)。
 
 ```bash
-docker run --rm quantitize-platform-api:latest \
-  /opt/ywang/yolo-runtime/bin/python -c \
-  "import ultralytics, fastapi; print(ultralytics.__version__); print(fastapi.__version__)"
-docker run --rm quantitize-platform-api:latest \
-  /opt/ywang/yolo-runtime/bin/python pipeline/verify_runner.py
+docker version
+docker compose version
+nvidia-smi -L
 ```
+
+## 从归档恢复镜像
+
+先按归档内的 `SHA256SUMS` 核验 API 和 Web 的 TAR，再使用 `docker load -i <镜像.tar>` 分别导入。用 `docker image ls` 确认导入的标签和 `deploy/.env` 中选用的镜像一致。H200 归档的文件名、镜像身份和校验值见[运行身份与归档](../docs/evidence/runtime/2026-12-03-h200-source-sync.md)。
+
+## 独立重建 API 镜像
+
+`Dockerfile.api` 的基础镜像是 `ywang/yolo-gray1-quant:ultralytics-8.3.98-v6`，包含已验证的 Gray1 单通道环境。`ywang/` 是镜像命名空间，`/opt/ywang/yolo-runtime/bin/python` 是镜像内的 Python 安装路径。运行容器时沿用现有路径，宿主机使用自己的账号、项目目录和数据挂载。
+
+重建前先确认能取得该基础镜像和构建依赖，并在独立环境用新标签验收。归档恢复时直接使用匹配的 API 镜像及宿主挂载。旧的 `yolov8_env.tar.gz` 打包方式见 Git 历史和 `pre-gray1-20260910` 镜像标签。
 
 ## 打包 Web 镜像
 
 ```bash
-cd /home/rs/wrs/onnxviewe/quantitize-platform
 docker build -f deploy/Dockerfile.web -t quantitize-platform-web:latest .
 ```
 
 或用 compose：
 
 ```bash
-docker compose -f deploy/docker-compose.web.yml build
+docker compose --env-file deploy/.env -f deploy/docker-compose.web.yml build
 ```
 
 ## 启动服务（Web + API）
 
-可按 [`.env.example`](.env.example) 设置 Compose 变量，生产 `.env` 不进 Git。
-如使用 `deploy/.env`，调用 Compose 时显式传 `--env-file deploy/.env`。模板的 GPU UUID 是占位符。
+首次部署时按 [`.env.example`](.env.example) 创建本地 `deploy/.env`。下面所有 Compose 命令都显式加载这个文件。将 `GPU_DEVICE_ID` 填为管理员分配的单卡 UUID、卡号或 MIG UUID，优先使用 UUID。
 
 在 5090 等新宿主机上，将 `TASK_SCRATCH_HOST_PATH` 设为已创建的 SSD 绝对路径，
 默认要求该盘有 150 GiB 空闲。首次运行 Pose21 可设 `PT_EVAL_BATCH_SIZE=1`，
-再按实际显存峰值调整。使用归档镜像时，校验并导入两份 TAR 后执行：
+再按实际显存峰值调整。`TASK_SCRATCH_MIN_FREE_BYTES` 可以按本机已验证的作业峰值设置。使用已导入的镜像时，先检查实际选择的标签，再启动服务。
 
 ```bash
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml config --quiet
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml config --images
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d --no-build --pull never
 ```
 
-Compose 默认使用 API 镜像 `quantitize-platform-api:latest`（`--build` 只重建 Web）。Web 通过服务名 `http://quantitize-api:8000` 访问 API。
-
-启动前必须把 `GPU_DEVICE_ID` 设置为管理员分配的单卡 UUID、卡号或 MIG UUID；不再向容器暴露全部 GPU。推荐使用 UUID，避免设备序号变化：
-
-```bash
-cd /home/rs/wrs/onnxviewe/quantitize-platform
-export GPU_DEVICE_ID=GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-docker compose -f deploy/docker-compose.yml up -d --build
-```
+API 镜像由 `QUANTITIZE_API_IMAGE` 选择，缺省值为 `quantitize-platform-api:latest`。需要 ONNX CUDA 时，按下一节配置 `quantitize-platform-api:ort-cuda12`。Web 通过内部服务名 `http://quantitize-api:8000` 访问 API。
 
 GPU readiness 默认策略：空闲显存至少 24576 MiB、当前利用率不高于 90%，每 15 秒轮询一次。资源不足时 API 和 Web 仍保持健康，任务进入 `waiting_gpu`，达到门槛后才自动运行。按实际 golden task 峰值可覆盖：
 
@@ -74,19 +62,19 @@ export GPU_READY_POLL_SECONDS=15
 
 端口：宿主机 **8088** → Web 8080，**8000** → API 8000。`WEB_DEMO_MODE=0`。
 
-浏览器：http://127.0.0.1:8088/ （局域网 http://10.2.26.132:8088 ）。
+在宿主机打开 `http://127.0.0.1:8088/`。从局域网访问时使用这台宿主机的实际地址和配置的 Web 端口。
 
 禁止：`docker compose down -v`（会误伤命名卷；本编排用的是宿主机绑定挂载，停服务用普通 `down`）。
 
 仅排查前端、不连后端时才设 `WEB_DEMO_MODE=1`，或用 `docker-compose.web.yml` 单启 Web。
 
-换端口示例：`PORT=8090 API_PORT=8001 docker compose -f deploy/docker-compose.yml up -d`
+换端口时修改 `deploy/.env` 中的 `PORT` 和 `API_PORT`，再使用上面的启动命令。
 
 ## 按任务选择 ONNX CPU 或 GPU
 
-网页「新建量化任务」中的设备选项适用于标定推理、ONNX 评测和软件回环。默认 CPU。PT 评测仍由 PyTorch 使用 GPU。选择随任务保存，重试沿用原选择。换设备比较时新建任务，保留两份结果。
+网页「新建量化任务」中的设备选项适用于 ONNX 评测、软件回环和手动启用的 MinMax 标定，默认 CPU。PT 评测由 PyTorch 使用 GPU。选择随任务保存，重试沿用原选择。换设备做对照时请新建任务。
 
-用已恢复的 API 镜像构建 CUDA 12 版。Dockerfile 校验预编译 wheel 的 SHA-256，使用 ORT GPU 1.29.0 的原生 CUDA 内核和原 1.24.3 Python 量化模块，并禁用 PTX JIT。
+已有核验通过的 `quantitize-platform-api:ort-cuda12` 镜像时，直接在 `deploy/.env` 中选用该标签。需要独立构建时，以已恢复的 API 镜像为基础。Dockerfile 校验预编译 wheel 的 SHA-256，使用 ORT GPU 1.29.0 的原生 CUDA 内核和原 1.24.3 Python 量化模块，并禁用 PTX JIT。
 
 ```bash
 docker build -f deploy/Dockerfile.api-cuda -t quantitize-platform-api:ort-cuda12 .
@@ -111,15 +99,15 @@ API 可在两种任务创建表单中传 `onnx_device=cpu` 或 `onnx_device=cuda
 ## 查看日志
 
 ```bash
-docker compose -f deploy/docker-compose.yml logs -f --tail=100
-docker compose -f deploy/docker-compose.yml logs --tail=100 quantitize-api
-docker compose -f deploy/docker-compose.yml logs --tail=100 quantitize-web
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml logs -f --tail=100
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml logs --tail=100 quantitize-api
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml logs --tail=100 quantitize-web
 ```
 
 ## 容器状态
 
 ```bash
-docker compose -f deploy/docker-compose.yml ps
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml ps
 curl -fsS http://127.0.0.1:8000/health
 curl -fsS http://127.0.0.1:8000/ready
 curl -fsS http://127.0.0.1:8000/api/gpu
@@ -127,6 +115,17 @@ curl -fsS http://127.0.0.1:8088/health
 ```
 
 `/health` 是服务存活检查，不会因 GPU 繁忙而失败；`/ready` 是 GPU 资源门禁，资源不足时返回 HTTP 503。
+
+检查实际运行中的 API 镜像、Python 和 ONNX Runtime。
+
+```bash
+docker inspect --format '{{.Config.Image}}' quantitize-platform-api
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec -T quantitize-api \
+  /opt/ywang/yolo-runtime/bin/python -c \
+  'import onnxruntime as ort; print(ort.__version__); print(ort.get_available_providers())'
+```
+
+上面的 provider 列表用于查看镜像安装了哪些执行后端。实际可用性结合 `/ready` 和任务的 `run_metadata.json` 核对。
 
 进入容器：
 
@@ -139,5 +138,5 @@ docker exec -it quantitize-platform-web bash
 
 ```bash
 # 不要加 -v
-docker compose -f deploy/docker-compose.yml down
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml down
 ```

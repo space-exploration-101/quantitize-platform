@@ -14,6 +14,7 @@
 | 环境重建人员 | [rebuild/REBUILD_GUIDE.md](rebuild/REBUILD_GUIDE.md) | 镜像不可用时从环境包或依赖清单重建 |
 | 性能优化人员 | [docs/reference/PERFORMANCE.md](docs/reference/PERFORMANCE.md) | 理解 H200 性能瓶颈和优化路线 |
 | 21 类模型适配人员 | [docs/class-21/01_人类阅读_21类模型适配分析与计划.md](docs/class-21/01_人类阅读_21类模型适配分析与计划.md) | 阅读分析结论与实施边界 |
+| 准备数据或核验量化任务 | [pipeline/FLOW.md](pipeline/FLOW.md) | 查看 Pose21 的 1000 图分流、FPGA 交付格式和各阶段产物 |
 
 ## 推荐阅读顺序
 

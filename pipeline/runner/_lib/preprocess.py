@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from enum import Enum
 from pathlib import Path
@@ -57,6 +58,40 @@ class PreprocessPath(str, Enum):
 class InputPreprocessMode(str, Enum):
     PASSTHROUGH = "passthrough"
     COLOR_TO_GRAY = "color_to_gray"
+
+
+FPGA_CAMERA_SIZE = 2000
+FPGA_CONTENT_SIZE = 1000
+NET1280_BORDER = 140
+FPGA_ROUNDTRIP_GEOMETRY = "camera2000_to_content1000_pad140"
+
+
+def net1280_content(plane: np.ndarray, source: str | Path) -> np.ndarray:
+    """Read the content window from a verified padding1280 image."""
+    if plane.shape != (1280, 1280) or plane.dtype != np.uint8:
+        raise ValueError(f"板测源图需要 1280×1280 的 8bit 灰度输入: {source}")
+    border = NET1280_BORDER
+    end = border + FPGA_CONTENT_SIZE
+    if (plane[:border].any() or plane[end:].any()
+            or plane[border:end, :border].any() or plane[border:end, end:].any()):
+        raise ValueError(f"板测源图四周必须各有 140 像素黑边: {source}")
+    return plane[border:end, border:end]
+
+
+def fpga_camera_view_to_net1280(plane: np.ndarray) -> np.ndarray:
+    """Software reference for the documented 2×2 averaging and 140 px padding."""
+    if plane.shape != (FPGA_CAMERA_SIZE, FPGA_CAMERA_SIZE) or plane.dtype != np.uint8:
+        raise ValueError("软件回环需要 2000×2000 的 8bit 灰度解包图")
+    content = cv2.resize(plane, (FPGA_CONTENT_SIZE, FPGA_CONTENT_SIZE), interpolation=cv2.INTER_AREA)
+    return np.pad(content, NET1280_BORDER)
+
+
+def uses_camera_roundtrip(pack_dir: Path) -> bool:
+    """Packs without geometry metadata use the original whole-frame resize."""
+    path = pack_dir / "config" / "job_meta.json"
+    if not path.is_file():
+        return False
+    return json.loads(path.read_text(encoding="utf-8")).get("roundtrip_geometry") == FPGA_ROUNDTRIP_GEOMETRY
 
 
 INPUT_PREPROCESS_MODE_LABELS = {

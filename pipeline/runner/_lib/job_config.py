@@ -187,10 +187,11 @@ class JobConfig:
 
     @property
     def fpga_test_pack_dir(self) -> Path:
-        """FPGA 测试包按任务生成（由当前绑定的测试集 images 转换，不放在 shared_data）。"""
-        if self.use_scratch:
+        """Use the published task pack, or the scratch location of an older task."""
+        persistent = self.job_root / "fpga_test_pack"
+        if self.use_scratch and not (persistent / "config" / "job_meta.json").is_file():
             return self.scratch_dir / "fpga_test_pack"
-        return self.job_root / "fpga_test_pack"
+        return persistent
 
     @property
     def scratch_dir(self) -> Path:
